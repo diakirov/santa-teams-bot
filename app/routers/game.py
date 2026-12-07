@@ -1,6 +1,7 @@
 """Гра: жеребкування, доставка, /myreceiver, скидання, завершення, пари."""
 
 import logging
+from datetime import datetime, timezone
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
@@ -13,7 +14,7 @@ from app.db import repo
 from app.routers.teams import _owned_team_or_none, show_team_card
 from app.services import dates
 from app.services import draw as draw_service
-from app.services import limits, validators
+from app.services import lifecycle, limits, validators
 from app.services.delivery import deliver_pairs
 
 log = logging.getLogger(__name__)
@@ -271,16 +272,35 @@ async def finish_go(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     if game is None:
         await cb.answer("Активної гри немає", show_alert=True)
         return
-    await repo.finish_game(game["id"])
+    await lifecycle.finish(team, game["id"])
     if team["is_temporary"]:
-        await repo.archive_and_purge_temp_team(team["id"], game["id"])
-        log.info("Одноразову команду %s заархівовано", team["id"])
         owner_role = await repo.effective_role(team["owner_id"], ADMIN_ID)
         await cb.message.edit_text(
             texts.finish_done_temp(limits.retention_days(owner_role))
         )
     else:
         await cb.message.edit_text(texts.FINISH_DONE)
+    await cb.answer()
+
+
+@router.callback_query(kb.TeamCb.filter(F.act == "postpone"))
+async def postpone_finish(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
+    """«Ще не час» з попередження про автозавершення."""
+    team = await _owned_team_or_none(cb, callback_data.team_id)
+    if not team:
+        return
+    game = await repo.active_game(team["id"])
+    if game is None:
+        await cb.answer("Гра вже завершена", show_alert=True)
+        return
+    now = datetime.now(timezone.utc)
+    extend = lifecycle.postpone_extend_days(game, now)
+    await repo.set_game_extension(game["id"], extend)
+    game = await repo.get_game(game["id"])
+    log.info("Гру %s відкладено організатором до %s", game["id"], lifecycle.deadline(game))
+    await cb.message.edit_text(
+        texts.auto_finish_postponed(lifecycle.kyiv_date(lifecycle.deadline(game)))
+    )
     await cb.answer()
 
 

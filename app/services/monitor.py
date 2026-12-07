@@ -18,7 +18,8 @@ from aiogram import Bot
 
 from app.config import ADMIN_ID, DB_PATH, HEALTHCHECK_URL
 from app.db import core, repo
-from app.services import resources
+from app.middlewares import events
+from app.services import lifecycle, resources, stats
 
 log = logging.getLogger(__name__)
 
@@ -103,18 +104,45 @@ async def resources_task(bot: Bot) -> None:
                 log.exception("Не вдалося надіслати сигнал про ресурси")
 
 
+async def _sleep_until(hour: int) -> None:
+    now = datetime.now(KYIV)
+    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    await asyncio.sleep((target - now).total_seconds())
+
+
 async def daily_task() -> None:
-    """О 03:00 за Києвом: бекап БД + чистка архіву анкет (ретенція 365 днів)."""
+    """О 03:00 за Києвом: бекап БД, ретенція анкет (рік), знімок статистики за добу."""
+    try:
+        await stats.snapshot()  # одразу після старту — добудувати пропущені дні
+    except Exception:
+        log.exception("Помилка знімка статистики при старті")
     while True:
-        now = datetime.now(KYIV)
-        target = now.replace(hour=3, minute=0, second=0, microsecond=0)
-        if target <= now:
-            target += timedelta(days=1)
-        await asyncio.sleep((target - now).total_seconds())
+        await _sleep_until(3)
         try:
             await core.backup(DB_PATH)
             purged = await repo.purge_archive(365)
             if purged:
                 log.info("Ретенція: видалено %s архівних анкет", purged)
+            purged = await repo.purge_old_forms(365)
+            if purged:
+                log.info("Ретенція: видалено %s анкет ігор, завершених понад рік тому", purged)
         except Exception:
             log.exception("Помилка щоденної задачі")
+        try:
+            await events.flush()
+            await stats.snapshot()
+        except Exception:
+            log.exception("Помилка знімка статистики")
+
+
+async def lifecycle_task(bot: Bot) -> None:
+    """Об 11:00 за Києвом (вдень, не вночі — людям приходять повідомлення):
+    попередження й автозавершення ігор."""
+    while True:
+        await _sleep_until(11)
+        try:
+            await lifecycle.run(bot)
+        except Exception:
+            log.exception("Помилка автозавершення ігор")

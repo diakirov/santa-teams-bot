@@ -44,7 +44,12 @@ CREATE TABLE IF NOT EXISTS games (
                 CHECK (status IN ('registration', 'drawn', 'finished', 'cancelled')),
     created_at  TEXT NOT NULL,
     drawn_at    TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    -- автозавершення (services/lifecycle.py): відкладення організатором,
+    -- коли попередили, і чи завершив бот сам
+    extend_days   INTEGER NOT NULL DEFAULT 0,
+    warned_at     TEXT,
+    auto_finished INTEGER NOT NULL DEFAULT 0
 );
 -- одна активна гра на команду; стан живе в БД і переживає рестарт
 CREATE UNIQUE INDEX IF NOT EXISTS ux_games_active
@@ -147,4 +152,42 @@ CREATE TABLE IF NOT EXISTS fsm_state (
     state      TEXT,
     data       TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
+);
+
+-- журнал дій (middlewares/events.py): що натиснули, на якому кроці, чим скінчилось.
+-- Тексти повідомлень НЕ пишуться — лише назва дії. Без терміну зберігання
+-- (рішення автора 07.12.2026); /forget стирає рядки людини.
+CREATE TABLE IF NOT EXISTS events (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       TEXT NOT NULL,
+    user_id  INTEGER,
+    kind     TEXT NOT NULL,      -- command | menu | text | media | callback | chat_member
+    name     TEXT NOT NULL,      -- /mydata, menu:📝 Моя анкета, cb:t:finish, text, blocked
+    state    TEXT,               -- крок FSM до обробки
+    handler  TEXT,               -- функція, що обробила; NULL — ніхто
+    outcome  TEXT NOT NULL,      -- ok | unhandled | blocked | error
+    ms       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS ix_events_user ON events(user_id, ts);
+
+-- щоденний знімок лічильників за добу (київську), довга історія
+CREATE TABLE IF NOT EXISTS daily_stats (
+    day                TEXT PRIMARY KEY,   -- YYYY-MM-DD за Києвом
+    new_users          INTEGER NOT NULL,
+    active_users       INTEGER,            -- NULL для днів до появи журналу
+    actions            INTEGER,
+    errors             INTEGER,
+    unhandled          INTEGER,
+    blocked_bot        INTEGER,
+    teams_created      INTEGER NOT NULL,
+    forms_created      INTEGER NOT NULL,
+    draws              INTEGER NOT NULL,
+    games_finished     INTEGER NOT NULL,
+    games_auto_finished INTEGER NOT NULL,
+    role_requests      INTEGER NOT NULL,
+    reports            INTEGER NOT NULL,
+    users_total        INTEGER NOT NULL,
+    teams_total        INTEGER NOT NULL,
+    created_at         TEXT NOT NULL
 );

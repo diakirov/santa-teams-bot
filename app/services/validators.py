@@ -19,17 +19,43 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _BAD_SCHEME_RE = re.compile(r"\b(?!https?:)[a-z][a-z0-9+.-]{1,20}://", re.IGNORECASE)
 
 
-def normalize_phone(raw: str) -> tuple[bool, str]:
-    """Дістає цифри, приймає лише 380XXXXXXXXX (12 цифр).
+_PHONE_SEPARATORS = set(" \t+()-.,/")
+PHONE_MAX_STRAY = 3  # випадкові символи («к», «є», «=») — прощаємо, але не більше
 
-    "+38 (067) 123-45-67" → (True, "380671234567").
+
+def normalize_phone(raw: str) -> tuple[bool, str]:
+    """Український номер у будь-якому звичному вигляді → 380XXXXXXXXX (12 цифр).
+
+    Розділювачі (пробіли, дужки, дефіси, плюс, крапки, коми) відкидаються,
+    до PHONE_MAX_STRAY випадкових символів («066. 555 33 33к») прощається —
+    людина однаково побачить записаний номер у підсумку анкети. Бракуючий код
+    країни дописується:
+    "+38 (067) 123-45-67" → "380671234567"
+    "067 123 45 67"       → "380671234567"   (0XXXXXXXXX → +38)
+    "8 067 123 45 67"     → "380671234567"   (старий формат 80XXXXXXXXX → +3)
+    У БД зберігаються лише цифри; для показу — format_phone.
     """
     if len(raw) > MAX_PHONE_RAW:
         return False, ""
+    stray = sum(1 for ch in raw if not ch.isdigit() and ch not in _PHONE_SEPARATORS)
+    if stray > PHONE_MAX_STRAY:
+        # це вже текст із цифрами (вставка з буфера тощо), а не номер з одруківкою
+        return False, ""
     digits = "".join(ch for ch in raw if ch.isdigit())
+    if len(digits) == 10 and digits.startswith("0"):
+        digits = "38" + digits
+    elif len(digits) == 11 and digits.startswith("80"):
+        digits = "3" + digits
     if len(digits) == 12 and digits.startswith("380"):
         return True, digits
     return False, digits
+
+
+def format_phone(phone: str) -> str:
+    """380502223344 → «380 50 222 33 44». Інше (старі/дивні записи) — як є."""
+    if len(phone) == 12 and phone.isdigit() and phone.startswith("380"):
+        return f"{phone[:3]} {phone[3:5]} {phone[5:8]} {phone[8:10]} {phone[10:]}"
+    return phone
 
 
 def has_url(text: str) -> bool:

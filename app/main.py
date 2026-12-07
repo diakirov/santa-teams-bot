@@ -13,10 +13,12 @@ from app.config import ADMIN_ID, BOT_TOKEN, DB_PATH, LOG_LEVEL
 from app.db import core, repo
 from app.db.fsm_storage import SQLiteStorage
 from app.routers import routers
+from app.middlewares import events
 from app.services.monitor import (
     daily_task,
     healthcheck_task,
     heartbeat_task,
+    lifecycle_task,
     resources_task,
 )
 
@@ -38,10 +40,15 @@ _last_admin_alert: dict[str, float] = {}
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=SQLiteStorage())
 
-    # порядок: спершу анти-флуд (без БД), потім доступ (бан, приватність)
+    # порядок: журнал дій (бачить усе, навіть відсічене), анти-флуд (без БД),
+    # потім доступ (бан, приватність)
     for observer in (dp.message, dp.callback_query):
+        observer.outer_middleware(runtime.events_middleware)
         observer.outer_middleware(runtime.throttling_middleware)
         observer.outer_middleware(runtime.access_middleware)
+        observer.middleware(runtime.handler_marker)
+    dp.my_chat_member.outer_middleware(runtime.events_middleware)
+    dp.my_chat_member.middleware(runtime.handler_marker)
 
     dp.include_routers(*routers)
 
@@ -89,6 +96,7 @@ async def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     await core.connect(DB_PATH)
+    await events.open_writer(DB_PATH)
     runtime.throttling_middleware.set_admins(await repo.admin_ids(ADMIN_ID), ADMIN_ID)
 
     bot = Bot(token=BOT_TOKEN)  # parse_mode за замовчуванням вимкнений — дані юзерів завжди plain text
@@ -103,12 +111,15 @@ async def main() -> None:
         asyncio.create_task(healthcheck_task(bot)),
         asyncio.create_task(daily_task()),
         asyncio.create_task(resources_task(bot)),
+        asyncio.create_task(lifecycle_task(bot)),
+        asyncio.create_task(events.flush_task()),
     ]
     try:
         await dp.start_polling(bot, allowed_updates=["message", "callback_query", "my_chat_member"])
     finally:
         for task in background:
             task.cancel()
+        await events.close_writer()
         await core.close()
 
 

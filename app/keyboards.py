@@ -194,6 +194,29 @@ def form_confirm_kb() -> InlineKeyboardMarkup:
     )
 
 
+def auto_finish_kb(team_id: int) -> InlineKeyboardMarkup:
+    return _kb(
+        [_btn("🏁 Завершити зараз", TeamCb(act="finish", team_id=team_id))],
+        [_btn("⏳ Ще не час (+30 днів)", TeamCb(act="postpone", team_id=team_id))],
+    )
+
+
+def no_teams_kb() -> InlineKeyboardMarkup:
+    """Порожній екран «Мої команди»: одразу дати перший крок."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(BTN_CREATE_TEAM, TeamCb(act="create", team_id=0))],
+        [_btn(BTN_ENTER_CODE, TeamCb(act="entercode", team_id=0))],
+    ])
+
+
+def quick_allergies_kb() -> InlineKeyboardMarkup:
+    return _kb([_btn("🙅 Немає", FormCb(act="q_allergies"))])
+
+
+def quick_wishes_kb() -> InlineKeyboardMarkup:
+    return _kb([_btn("🙅 Немає", FormCb(act="q_wishes"))])
+
+
 def form_reuse_kb() -> InlineKeyboardMarkup:
     return _kb(
         [_btn("✅ Так, актуально", FormCb(act="reuse"))],
@@ -226,6 +249,7 @@ def mydata_kb(game_id: int) -> InlineKeyboardMarkup:
 def admin_menu_kb(registration_open: bool, is_main_admin: bool = False) -> InlineKeyboardMarkup:
     rows = [
         [_btn("📊 Статистика", AdminCb(act="stats"))],
+        [_btn("📈 Динаміка", AdminCb(act="dynamics"))],
         [_btn("⚠️ Скарги", AdminCb(act="reports"))],
         [_btn("👑 Запити ролей", AdminCb(act="roles"))],
         [_btn("👥 Люди з ролями", AdminCb(act="people"))],

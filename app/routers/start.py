@@ -190,6 +190,14 @@ async def ask_code(message: Message, state: FSMContext) -> None:
     await message.answer(texts.ASK_CODE)
 
 
+@router.callback_query(kb.TeamCb.filter(F.act == "entercode"))
+async def ask_code_from_empty(cb: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка з порожнього екрана «Мої команди»."""
+    await state.set_state(EnterCode.code)
+    await cb.message.answer(texts.ASK_CODE)
+    await cb.answer()
+
+
 @router.message(EnterCode.code, F.text)
 async def enter_code(message: Message, state: FSMContext) -> None:
     code = (message.text or "").strip()

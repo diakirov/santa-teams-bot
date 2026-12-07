@@ -91,7 +91,19 @@ async def form_resume(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     paused_from = data.get("paused_from") or FormFill.full_name.state
     await state.set_state(paused_from)
-    if paused_from == FormFill.confirm.state:
+    if paused_from == FormFill.confirm.state and "full_name" not in data:
+        # пауза сталася на пропозиції «взяти минулу анкету» — полів у стані ще
+        # немає, підсумок показати нічим; повторюємо саму пропозицію
+        latest = await repo.latest_form(cb.from_user.id)
+        if latest is not None:
+            await cb.message.answer(
+                texts.form_reuse_offer(dict(latest)), reply_markup=kb.form_reuse_kb()
+            )
+        else:
+            await state.set_state(FormFill.full_name)
+            sent = await cb.message.answer(texts.FORM_START)
+            await _push_trash(state, sent.message_id)
+    elif paused_from == FormFill.confirm.state:
         await _show_summary(cb.message, state)
     else:
         sent = await cb.message.answer(_QUESTIONS.get(paused_from, texts.FORM_START))
@@ -275,9 +287,23 @@ async def form_fix_field(cb: CallbackQuery, callback_data: kb.FormCb, state: FSM
     target_state, field = _FIX_TARGETS[callback_data.act]
     await state.update_data(fix=True, summary_msg_id=cb.message.message_id)
     await state.set_state(target_state)
-    sent = await cb.message.answer(texts.FORM_FIX_PROMPTS[field])
+    sent = await cb.message.answer(
+        texts.FORM_FIX_PROMPTS[field], reply_markup=_quick_kb(target_state.state)
+    )
     await _push_trash(state, sent.message_id)
     await cb.answer()
+
+
+# кроки, де замість набору тексту є кнопка-відповідь
+_QUICK_KB = {
+    FormFill.allergies.state: kb.quick_allergies_kb,
+    FormFill.wishes.state: kb.quick_wishes_kb,
+}
+
+
+def _quick_kb(state_name: str | None):
+    factory = _QUICK_KB.get(state_name)
+    return factory() if factory else None
 
 
 async def _advance(message: Message, state: FSMContext, next_state, question: str) -> None:
@@ -289,7 +315,7 @@ async def _advance(message: Message, state: FSMContext, next_state, question: st
         await _show_summary(message, state)
     else:
         await state.set_state(next_state)
-        sent = await message.answer(question)
+        sent = await message.answer(question, reply_markup=_quick_kb(next_state.state))
         await _push_trash(state, sent.message_id)
 
 
@@ -353,6 +379,17 @@ async def step_allergies(message: Message, state: FSMContext) -> None:
     value = await _step_input(message, state, validators.MAX_ALLERGIES)
     if value is None:
         return
+    await _save_allergies(message, state, value)
+
+
+@router.callback_query(FormFill.allergies, kb.FormCb.filter(F.act == "q_allergies"))
+async def quick_allergies(cb: CallbackQuery, state: FSMContext) -> None:
+    await _drop_quick_button(cb)
+    await _save_allergies(cb.message, state, texts.QUICK_NONE)
+    await cb.answer()
+
+
+async def _save_allergies(message: Message, state: FSMContext, value: str) -> None:
     await state.update_data(allergies=value)
     await _advance(message, state, FormFill.wishes, texts.FORM_ASK_WISHES)
 
@@ -362,9 +399,28 @@ async def step_wishes(message: Message, state: FSMContext) -> None:
     value = await _step_input(message, state, validators.MAX_WISHES)
     if value is None:
         return
+    await _save_wishes(message, state, value)
+
+
+@router.callback_query(FormFill.wishes, kb.FormCb.filter(F.act == "q_wishes"))
+async def quick_wishes(cb: CallbackQuery, state: FSMContext) -> None:
+    await _drop_quick_button(cb)
+    await _save_wishes(cb.message, state, texts.QUICK_NONE)
+    await cb.answer()
+
+
+async def _save_wishes(message: Message, state: FSMContext, value: str) -> None:
     await state.update_data(wishes=value, fix=False)  # останній крок завжди веде на підсумок
     await state.set_state(FormFill.confirm)
     await _show_summary(message, state)
+
+
+async def _drop_quick_button(cb: CallbackQuery) -> None:
+    """Прибрати кнопку з питання, щоб її не натиснули вдруге."""
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass  # повідомлення вже змінене/видалене — не страшно
 
 
 @router.callback_query(FormFill.confirm, kb.FormCb.filter(F.act == "save"))

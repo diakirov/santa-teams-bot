@@ -20,7 +20,9 @@ from app import texts
 from app.config import ADMIN_ID, DB_PATH
 from app.db import repo
 from app import runtime
+from app.middlewares import events
 from app.services import resources, validators
+from app.services import stats as stats_service
 from app.states import AdminReply, BanReason
 
 log = logging.getLogger(__name__)
@@ -112,6 +114,16 @@ async def admin_stats(cb: CallbackQuery) -> None:
         f"Недоставлених пар: {s['undelivered']}\n"
         f"Скарг і фідбеку в черзі: {s['open_reports']}, заявок на ролі: {s['pending_roles']}"
     )
+    await cb.answer()
+
+
+@router.callback_query(kb.AdminCb.filter(F.act == "dynamics"))
+async def admin_dynamics(cb: CallbackQuery) -> None:
+    if not await _is_admin_cb(cb):
+        await cb.answer("Ця дія недоступна", show_alert=True)
+        return
+    await events.flush()  # щоб «за 7 днів» включало й останні секунди
+    await cb.message.answer(await stats_service.dynamics_text())
     await cb.answer()
 
 
@@ -953,7 +965,8 @@ async def _do_forget(user, actor_id: int) -> str:
         "🧾 Квитанція про видалення даних\n\n"
         f"Користувач: id {user['id']}"
         + (f" (@{user['username']})" if user["username"] else "") + "\n"
-        f"Видалено анкет: {counts['forms']}, архівних копій: {counts['archive']}\n"
+        f"Видалено анкет: {counts['forms']}, архівних копій: {counts['archive']}, "
+        f"записів журналу дій: {counts['events']}\n"
         f"Час (UTC): {stamp}\n"
         f"Виконав: адмін id {actor_id}\n\n"
         "Це повідомлення можна переслати людині як підтвердження."

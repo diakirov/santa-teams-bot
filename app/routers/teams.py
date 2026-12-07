@@ -73,7 +73,7 @@ async def my_teams(message: Message) -> None:
     own = await repo.owned_teams(message.from_user.id)
     member = await repo.member_teams(message.from_user.id)
     if not own and not member:
-        await message.answer(texts.NO_TEAMS)
+        await message.answer(texts.NO_TEAMS, reply_markup=kb.no_teams_kb())
         return
     await message.answer(texts.MY_TEAMS, reply_markup=kb.teams_list(own, member))
 
@@ -112,14 +112,25 @@ async def member_card(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
 
 @router.message(F.text == kb.BTN_CREATE_TEAM)
 async def create_team_start(message: Message, state: FSMContext) -> None:
-    user = await repo.get_user(message.from_user.id)
-    role = await repo.effective_role(message.from_user.id, ADMIN_ID)
+    await _begin_create(message, message.from_user.id, state)
+
+
+@router.callback_query(kb.TeamCb.filter(F.act == "create"))
+async def create_team_from_empty(cb: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка з порожнього екрана «Мої команди»."""
+    await _begin_create(cb.message, cb.from_user.id, state)
+    await cb.answer()
+
+
+async def _begin_create(message: Message, user_id: int, state: FSMContext) -> None:
+    user = await repo.get_user(user_id)
+    role = await repo.effective_role(user_id, ADMIN_ID)
     if not await repo.registration_open() and role == "user":
         await message.answer(texts.REGISTRATION_CLOSED)
         return
     defaults = await repo.get_limit_defaults()
     limit = limits.max_teams(role, user["max_teams_override"] if user else None, defaults)
-    if len(await repo.owned_teams(message.from_user.id)) >= limit:
+    if len(await repo.owned_teams(user_id)) >= limit:
         await message.answer(texts.team_limit_reached(limit))
         return
     await state.set_state(CreateTeam.name)
@@ -160,7 +171,7 @@ async def create_team_final(cb: CallbackQuery, callback_data: kb.FormCb, state: 
     await state.clear()
     link = await build_invite_link(bot, code)
     log.info("Команда %s створена користувачем %s (temp=%s)", team_id, cb.from_user.id, is_temporary)
-    await cb.message.edit_text(texts.team_created(name, link, code))
+    await cb.message.edit_text(**texts.team_created(name, link, code).as_kwargs())
     await cb.answer()
 
 
@@ -172,7 +183,7 @@ async def team_invite(cb: CallbackQuery, callback_data: kb.TeamCb, bot: Bot) -> 
     if not team:
         return
     link = await build_invite_link(bot, team["invite_code"])
-    await cb.message.answer(texts.invite_text(team["name"], link, team["invite_code"]))
+    await cb.message.answer(**texts.invite_text(team["name"], link, team["invite_code"]).as_kwargs())
     await cb.answer()
 
 

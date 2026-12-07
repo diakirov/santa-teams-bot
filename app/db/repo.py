@@ -413,7 +413,8 @@ async def commit_draw(game_id: int, pairs: list[tuple[int, int]]) -> None:
             [(game_id, g, r) for g, r in pairs],
         )
         await db().execute(
-            "UPDATE games SET status='drawn', drawn_at=? WHERE id=?", (now(), game_id)
+            "UPDATE games SET status='drawn', drawn_at=?, warned_at=NULL, extend_days=0 "
+            "WHERE id=?", (now(), game_id)
         )
         await db().commit()
     except Exception:
@@ -456,7 +457,8 @@ async def reset_draw(game_id: int) -> None:
     try:
         await db().execute("DELETE FROM pairs WHERE game_id=?", (game_id,))
         await db().execute(
-            "UPDATE games SET status='registration', drawn_at=NULL WHERE id=?",
+            "UPDATE games SET status='registration', drawn_at=NULL, warned_at=NULL, "
+            "extend_days=0 WHERE id=?",
             (game_id,),
         )
         await db().commit()
@@ -478,11 +480,49 @@ async def drawn_games_of_user(user_id: int) -> list[Row]:
 
 # ------------------------------------------------------------------ finish / archive / retention
 
-async def finish_game(game_id: int) -> None:
+async def finish_game(game_id: int, auto: bool = False) -> None:
     await db().execute(
-        "UPDATE games SET status='finished', finished_at=? WHERE id=?", (now(), game_id)
+        "UPDATE games SET status='finished', finished_at=?, auto_finished=? WHERE id=?",
+        (now(), 1 if auto else 0, game_id),
     )
     await db().commit()
+
+
+# ------------------------------------------------------------------ автозавершення
+
+async def lifecycle_games() -> list[Row]:
+    """Усі активні ігри з даними команди — для щоденного автозавершення."""
+    cur = await db().execute(
+        "SELECT g.*, t.owner_id, t.name AS team_name, t.is_temporary "
+        "FROM games g JOIN teams t ON t.id=g.team_id "
+        "WHERE g.status IN ('registration','drawn') ORDER BY g.id"
+    )
+    return list(await cur.fetchall())
+
+
+async def mark_game_warned(game_id: int) -> None:
+    await db().execute("UPDATE games SET warned_at=? WHERE id=?", (now(), game_id))
+    await db().commit()
+
+
+async def set_game_extension(game_id: int, extend_days: int) -> None:
+    """Організатор відклав завершення: нове відкладення = нове попередження згодом."""
+    await db().execute(
+        "UPDATE games SET extend_days=?, warned_at=NULL WHERE id=?", (extend_days, game_id)
+    )
+    await db().commit()
+
+
+async def purge_old_forms(days: int = 365) -> int:
+    """Анкети ігор, завершених понад `days` тому. Обіцянка з довідки:
+    «не пізніше ніж за рік від дати гри». Анкети активних ігор не чіпаємо."""
+    cur = await db().execute(
+        "DELETE FROM forms WHERE game_id IN (SELECT id FROM games "
+        "WHERE status IN ('finished','cancelled') AND finished_at<?)",
+        (_threshold(days),),
+    )
+    await db().commit()
+    return cur.rowcount
 
 
 async def archive_and_purge_temp_team(team_id: int, game_id: int) -> None:
@@ -697,8 +737,10 @@ async def delete_user_data(user_id: int) -> dict[str, int]:
     forms_deleted = cur.rowcount
     cur = await db().execute("DELETE FROM forms_archive WHERE user_id=?", (user_id,))
     archive_deleted = cur.rowcount
+    cur = await db().execute("DELETE FROM events WHERE user_id=?", (user_id,))
+    events_deleted = cur.rowcount
     await db().commit()
-    return {"forms": forms_deleted, "archive": archive_deleted}
+    return {"forms": forms_deleted, "archive": archive_deleted, "events": events_deleted}
 
 
 # ------------------------------------------------------------------ stats
@@ -720,3 +762,108 @@ async def stats() -> dict[str, int]:
         cur = await db().execute(sql)
         result[key] = (await cur.fetchone())["n"]
     return result
+
+
+# ------------------------------------------------------------------ журнал дій і знімки
+
+async def insert_events(conn: aiosqlite.Connection, rows: list[tuple]) -> None:
+    """Окреме з'єднання журналу (middlewares/events.py), не основне.
+    rows: (ts, user_id, kind, name, state, handler, outcome, ms)."""
+    await conn.executemany(
+        "INSERT INTO events (ts, user_id, kind, name, state, handler, outcome, ms) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    await conn.commit()
+
+
+async def compute_day_stats(start: str, end: str, with_events: bool) -> dict[str, Any]:
+    """Лічильники за проміжок [start, end) у UTC-мітках БД."""
+    def one(sql: str, *params) -> Any:
+        return sql, params
+
+    queries = {
+        "new_users": one("SELECT COUNT(*) FROM users WHERE first_seen_at>=? AND first_seen_at<?", start, end),
+        "teams_created": one("SELECT COUNT(*) FROM teams WHERE created_at>=? AND created_at<?", start, end),
+        "forms_created": one("SELECT COUNT(*) FROM forms WHERE created_at>=? AND created_at<?", start, end),
+        "draws": one("SELECT COUNT(*) FROM games WHERE drawn_at>=? AND drawn_at<?", start, end),
+        "games_finished": one("SELECT COUNT(*) FROM games WHERE finished_at>=? AND finished_at<?", start, end),
+        "games_auto_finished": one(
+            "SELECT COUNT(*) FROM games WHERE auto_finished=1 AND finished_at>=? AND finished_at<?", start, end),
+        "role_requests": one("SELECT COUNT(*) FROM role_requests WHERE created_at>=? AND created_at<?", start, end),
+        "reports": one("SELECT COUNT(*) FROM reports WHERE created_at>=? AND created_at<?", start, end),
+        "users_total": one("SELECT COUNT(*) FROM users WHERE first_seen_at<?", end),
+        "teams_total": one("SELECT COUNT(*) FROM teams WHERE created_at<?", end),
+    }
+    if with_events:
+        queries.update({
+            "active_users": one(
+                "SELECT COUNT(DISTINCT user_id) FROM events WHERE ts>=? AND ts<?", start, end),
+            "actions": one("SELECT COUNT(*) FROM events WHERE ts>=? AND ts<?", start, end),
+            "errors": one(
+                "SELECT COUNT(*) FROM events WHERE outcome='error' AND ts>=? AND ts<?", start, end),
+            "unhandled": one(
+                "SELECT COUNT(*) FROM events WHERE outcome='unhandled' AND ts>=? AND ts<?", start, end),
+            "blocked_bot": one(
+                "SELECT COUNT(*) FROM events WHERE name='blocked' AND ts>=? AND ts<?", start, end),
+        })
+    result: dict[str, Any] = {}
+    for key, (sql, params) in queries.items():
+        cur = await db().execute(sql, params)
+        result[key] = (await cur.fetchone())[0]
+    return result
+
+
+async def first_event_ts() -> str | None:
+    cur = await db().execute("SELECT MIN(ts) FROM events")
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def first_user_ts() -> str | None:
+    cur = await db().execute("SELECT MIN(first_seen_at) FROM users")
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def daily_stats_days() -> set[str]:
+    cur = await db().execute("SELECT day FROM daily_stats")
+    return {r[0] for r in await cur.fetchall()}
+
+
+async def save_daily_stats(day: str, values: dict[str, Any]) -> None:
+    columns = ["day", *values.keys(), "created_at"]
+    await db().execute(
+        f"INSERT OR REPLACE INTO daily_stats ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' * len(columns))})",
+        (day, *values.values(), now()),
+    )
+    await db().commit()
+
+
+async def recent_daily_stats(limit: int = 14) -> list[Row]:
+    cur = await db().execute(
+        "SELECT * FROM daily_stats ORDER BY day DESC LIMIT ?", (limit,)
+    )
+    return list(await cur.fetchall())
+
+
+async def top_actions(since: str, limit: int = 10) -> list[Row]:
+    cur = await db().execute(
+        "SELECT name, COUNT(*) AS n, SUM(outcome='error') AS errors, "
+        "SUM(outcome='unhandled') AS unhandled FROM events WHERE ts>=? "
+        "GROUP BY name ORDER BY n DESC LIMIT ?",
+        (since, limit),
+    )
+    return list(await cur.fetchall())
+
+
+async def problem_actions(since: str, limit: int = 10) -> list[Row]:
+    cur = await db().execute(
+        "SELECT name, COUNT(*) AS n, SUM(outcome='error') AS errors, "
+        "SUM(outcome='unhandled') AS unhandled FROM events WHERE ts>=? "
+        "GROUP BY name HAVING errors + unhandled > 0 "
+        "ORDER BY errors + unhandled DESC LIMIT ?",
+        (since, limit),
+    )
+    return list(await cur.fetchall())

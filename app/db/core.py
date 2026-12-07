@@ -58,6 +58,16 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if column not in report_columns:
             await conn.execute(ddl)
             log.info("Міграція: додано reports.%s", column)
+    cur = await conn.execute("PRAGMA table_info(games)")
+    game_columns = {row["name"] for row in await cur.fetchall()}
+    for column, ddl in (
+        ("extend_days", "ALTER TABLE games ADD COLUMN extend_days INTEGER NOT NULL DEFAULT 0"),
+        ("warned_at", "ALTER TABLE games ADD COLUMN warned_at TEXT"),
+        ("auto_finished", "ALTER TABLE games ADD COLUMN auto_finished INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if column not in game_columns:
+            await conn.execute(ddl)
+            log.info("Міграція: додано games.%s", column)
     # нові статуси в CHECK: SQLite не вміє ALTER CHECK — перебудовуємо таблицю
     cur = await conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'"

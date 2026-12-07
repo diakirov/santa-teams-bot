@@ -3,6 +3,7 @@ from app.services.validators import (
     format_short_name,
     has_forbidden_scheme,
     has_url,
+    format_phone,
     normalize_phone,
     parse_member_tokens,
 )
@@ -16,8 +17,44 @@ def test_phone_formatted():
     assert normalize_phone("+38 (067) 123-45-67") == (True, "380671234567")
 
 
+def test_phone_without_country_code_gets_38():
+    for raw in ("0502223344", "050 222 33 44", "050 222 33-44", "(050) 222-33-44"):
+        assert normalize_phone(raw) == (True, "380502223344"), raw
+
+
+def test_phone_any_separators():
+    for raw in ("380502223344", "380 50 222 33 44", "380 (50) 222 33 44", "050.222.33.44",
+                "+38 050 222 33 44", "+380-50-222-33-44", "8 050 222 33 44"):
+        assert normalize_phone(raw) == (True, "380502223344"), raw
+
+
+def test_phone_display_format():
+    assert format_phone("380502223344") == "380 50 222 33 44"
+    assert format_phone("12345") == "12345"  # дивний старий запис — як є
+
+
+def test_phone_forgives_a_couple_of_typos():
+    for raw in ("066. 555 33 33к", "0665553333є", "066,555,33,33", "066 555 33 33 =", "кв 0665553333",
+                "тел 0665553333"):  # рівно 3 — межа
+        assert normalize_phone(raw) == (True, "380665553333"), raw
+
+
+def test_phone_rejects_text_with_digits():
+    # випадково вставлений текст: цифри складаються в номер, але це не номер
+    for raw in ("лорем іпум3е50пшукхв0осе23=4укх5зіервлижлосф-084ушщкзеовапи",
+                "моб 0502223344к", "Замовлення 12345, тел 0502223344"):  # 4+ зайвих
+        assert normalize_phone(raw)[0] is False, raw
+    assert normalize_phone("x" * 500)[0] is False
+
+
+def test_phone_rejects_wrong_prefix():
+    assert normalize_phone("483333999")[0] is False
+    assert normalize_phone("483333999123")[0] is False  # 12 цифр, але не 380
+
+
 def test_phone_rejects():
-    assert normalize_phone("0671234567")[0] is False
+    assert normalize_phone("050222334")[0] is False   # 9 цифр
+    assert normalize_phone("05022233445")[0] is False  # 11 цифр, не 80…
     assert normalize_phone("79161234567")[0] is False
     assert normalize_phone("телефон")[0] is False
     assert normalize_phone("")[0] is False
