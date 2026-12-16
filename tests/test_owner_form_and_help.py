@@ -66,3 +66,26 @@ def test_help_has_jar_link_only_when_configured():
     (entity,) = linked["entities"]
     assert entity.type == "text_link" and entity.url == "https://example.com/jar"
     assert linked["text"][entity.offset:entity.offset + entity.length] == "банка"
+
+
+def test_help_is_sent_without_link_preview(tmp_path, monkeypatch):
+    from app.routers import start as start_router
+
+    monkeypatch.setattr(start_router, "DONATE_URL", "https://example.com/jar")
+
+    async def run():
+        await core.connect(str(tmp_path / "h.db"))
+        session = FakeSession()
+        d = Driver(fresh_dispatcher(), Bot("42:TEST", session=session), session)
+        runtime.throttling_middleware.set_admins({OWNER}, 999)
+        try:
+            await d.send(OWNER, "/start")
+            await d.send(OWNER, "/help")
+            name, params = [c for c in session.calls if c[0] == "SendMessage"][-1]
+            assert params["text"].endswith("☕ Підтримати сервер: банка")
+            preview = params.get("link_preview_options")
+            assert preview is not None and preview["is_disabled"] is True
+        finally:
+            await core.close()
+
+    asyncio.run(run())

@@ -6,7 +6,7 @@ from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 
 from app import keyboards as kb
 from app import texts
@@ -61,7 +61,11 @@ async def help_cmd(message: Message) -> None:
             limits.max_members(role, None, user["max_members_override"], defaults),
         )
     body = texts.help_text(role, limits.retention_days(role), user_limits)
-    await message.answer(**texts.with_donate(body, DONATE_URL).as_kwargs())
+    # без прев'ю: інакше під довідкою виростає велика картка сторінки банки
+    await message.answer(
+        **texts.with_donate(body, DONATE_URL).as_kwargs(),
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
 
 
 # ------------------------------------------------------------------ фідбек на бота
