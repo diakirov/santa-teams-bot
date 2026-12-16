@@ -372,3 +372,72 @@ def test_switch_to_post_asks_to_check_full_name(tmp_path):
             await core.close()
 
     asyncio.run(scenario())
+
+
+def test_organizer_switches_mode_from_own_form_summary(tmp_path):
+    """Організатор дійшов до звірки своєї анкети, через картку перемкнув режим
+    і натиснув «Все вірно»: анкета жива, бот доповнює телефон і адресу."""
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Особисто")
+            await d.send(OWNER, "📝 Моя анкета")
+            await d.send(OWNER, "т")
+            await d.press(OWNER, "Немає")
+            await d.send(OWNER, "о")
+            await d.press(OWNER, "Так, показувати")
+            assert "Перевір, будь ласка" in d.last_text(OWNER)
+
+            await d.send(OWNER, "🎄 Мої команди")  # пауза анкети (команда меню)
+            await d.press(OWNER, "Продовжити")
+            await d.press_raw(OWNER, "t:card:1")  # картка зі старого повідомлення
+            await _open_more_and_press(d, "Дарувати поштою", "dpost")
+            if "Перемкнути команду на доставку поштою" in d.last_text(OWNER):
+                await d.press(OWNER, "Так")
+            await d.press(OWNER, "Все вірно")
+            assert d.last_text(OWNER) == texts.FORM_MISSING_DELIVERY
+            await d.send(OWNER, "0501112233")
+            await d.send(OWNER, "Київ, відділення 1")
+            await d.press(OWNER, "Все вірно")
+            form = await repo.get_form(1, OWNER)
+            assert form["phone"] == "380501112233" and form["address"] == "Київ, відділення 1"
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())
+
+
+def test_stale_form_button_says_nothing_was_saved(tmp_path):
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Особисто")
+            await d.press_raw(BOB, "f:save")  # анкети в роботі немає
+            answers = [p for n, p in d.session.calls if n == "AnswerCallbackQuery"]
+            assert answers[-1].get("text") == texts.STALE_FORM_BUTTON
+            assert answers[-1].get("show_alert") is True
+            await d.press_raw(BOB, "t:zzz:1")  # будь-яка інша мертва кнопка
+            answers = [p for n, p in d.session.calls if n == "AnswerCallbackQuery"]
+            assert answers[-1].get("text") == texts.STALE_BUTTON
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())
+
+
+def test_team_wizard_does_not_replace_unsaved_form(tmp_path):
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Поштою")
+            await d.send(OWNER, "📝 Моя анкета")
+            await d.send(OWNER, "Тест Тестенко")  # бот чекає телефон
+            await d.press_raw(OWNER, "t:add:1")  # «➕ Додати вручну» зі старої картки
+            answers = [p for n, p in d.session.calls if n == "AnswerCallbackQuery"]
+            assert answers[-1].get("text") == texts.FORM_BUSY
+            await d.send(OWNER, "0501112233")
+            assert d.last_text(OWNER) == texts.FORM_ASK_ADDRESS  # анкета йде далі
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())

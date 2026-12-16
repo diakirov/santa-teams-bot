@@ -18,7 +18,7 @@ from app.config import ADMIN_ID
 from app.db import repo
 from app.services import broadcast as service
 from app.services import dates
-from app.states import Broadcast, FormFill
+from app.states import Broadcast, form_in_progress
 
 log = logging.getLogger(__name__)
 router = Router(name="broadcast")
@@ -81,15 +81,9 @@ async def _open(message: Message, state: FSMContext) -> None:
     await message.answer(texts.BROADCAST_ASK_TEXT)
 
 
-async def _form_in_progress(state: FSMContext) -> bool:
-    """Незавершена анкета (зокрема на паузі): майстер розсилки затер би її чернетку."""
-    current = await state.get_state()
-    return bool(current and current.startswith(f"{FormFill.__name__}:"))
-
-
 @router.message(Command("broadcast"), admin_only)
 async def cmd_broadcast(message: Message, state: FSMContext) -> None:
-    if await _form_in_progress(state):
+    if await form_in_progress(state):
         await message.answer(texts.BROADCAST_FORM_BUSY)
         return
     await _open(message, state)
@@ -97,7 +91,7 @@ async def cmd_broadcast(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(kb.BcCb.filter(F.act == "start"), admin_only)
 async def cb_broadcast(cb: CallbackQuery, state: FSMContext) -> None:
-    if await _form_in_progress(state):
+    if await form_in_progress(state):
         await cb.answer(texts.BROADCAST_FORM_BUSY, show_alert=True)
         return
     await _open(cb.message, state)

@@ -12,7 +12,7 @@ from app import texts
 from app.config import ADMIN_ID
 from app.db import repo
 from app.services import invites, limits, validators
-from app.states import AddMember, CreateTeam, ReportReason
+from app.states import AddMember, CreateTeam, ReportReason, form_in_progress
 
 log = logging.getLogger(__name__)
 router = Router(name="teams")
@@ -82,7 +82,10 @@ async def my_teams(message: Message) -> None:
 
 @router.callback_query(kb.TeamCb.filter(F.act == "card"))
 async def team_card(cb: CallbackQuery, callback_data: kb.TeamCb, state: FSMContext) -> None:
-    await state.clear()
+    # картка скасовує майстри команди, але не незбережену анкету: організатор
+    # часто ходить у картку посеред власної анкети (напр., перемкнути режим)
+    if not await form_in_progress(state):
+        await state.clear()
     team = await _owned_team_or_none(cb, callback_data.team_id)
     if team:
         await show_team_card(cb, team)
@@ -395,6 +398,9 @@ async def member_add_ask(cb: CallbackQuery, callback_data: kb.TeamCb, state: FSM
     team = await _owned_team_or_none(cb, callback_data.team_id)
     if not team:
         return
+    if await form_in_progress(state):
+        await cb.answer(texts.FORM_BUSY, show_alert=True)
+        return
     await state.set_state(AddMember.username)
     await state.update_data(team_id=team["id"])
     await cb.message.answer(texts.MEMBER_ASK_WHO_ADD)
@@ -607,6 +613,9 @@ async def report_pick(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
 async def report_reason_ask(cb: CallbackQuery, callback_data: kb.MemberCb, state: FSMContext) -> None:
     team = await _owned_team_or_none(cb, callback_data.team_id)
     if not team:
+        return
+    if await form_in_progress(state):
+        await cb.answer(texts.FORM_BUSY, show_alert=True)
         return
     await state.set_state(ReportReason.reason)
     await state.update_data(team_id=team["id"], reported_id=callback_data.user_id)
