@@ -100,7 +100,7 @@ def parse_member_tokens(text: str) -> list[str]:
 
 
 def format_short_name(full_name: str) -> str:
-    """"Петренко Іван Миколайович" → "Петренко І."."""
+    """"Тестенко Тест Тестович" → "Тестенко Т."."""
     parts = full_name.split()
     if not parts:
         return full_name

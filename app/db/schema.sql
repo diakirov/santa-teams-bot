@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS teams (
     is_temporary          INTEGER NOT NULL DEFAULT 0,
     is_archived           INTEGER NOT NULL DEFAULT 0,
     member_limit_override INTEGER,
+    -- як вручають подарунки: post — поштою (анкета з телефоном і адресою),
+    -- hand — особисто (анкета без телефону й адреси)
+    delivery              TEXT NOT NULL DEFAULT 'post'
+                          CHECK (delivery IN ('post', 'hand')),
     created_at            TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_teams_owner ON teams(owner_id);
@@ -71,6 +75,8 @@ CREATE TABLE IF NOT EXISTS forms (
     address    TEXT NOT NULL,
     allergies  TEXT NOT NULL,
     wishes     TEXT NOT NULL,
+    -- чи показувати @нік дарувальнику: 1 / 0; NULL — людину ще не питали
+    show_username INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (game_id, user_id)
@@ -191,3 +197,35 @@ CREATE TABLE IF NOT EXISTS daily_stats (
     teams_total        INTEGER NOT NULL,
     created_at         TEXT NOT NULL
 );
+
+-- розсилка оголошень усім користувачам (services/broadcast.py).
+-- Текст і форматування (entities, JSON) зберігаються як є; parse_mode не вживається.
+-- start_at — UTC; scheduled → running → done, або cancelled (до старту чи посеред)
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    text         TEXT NOT NULL,
+    entities     TEXT,
+    status       TEXT NOT NULL DEFAULT 'scheduled'
+                 CHECK (status IN ('scheduled', 'running', 'done', 'cancelled')),
+    start_at     TEXT NOT NULL,
+    created_by   INTEGER NOT NULL,
+    created_at   TEXT NOT NULL,
+    started_at   TEXT,
+    finished_at  TEXT,
+    cancelled_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_broadcasts_status ON broadcasts(status, start_at);
+
+-- список отримувачів фіксується на старті; статус кожного — щоб після рестарту
+-- продовжити з місця зупинки без дублів
+CREATE TABLE IF NOT EXISTS broadcast_recipients (
+    broadcast_id INTEGER NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+    user_id      INTEGER NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'sent', 'failed', 'blocked')),
+    error        TEXT,
+    done_at      TEXT,
+    PRIMARY KEY (broadcast_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS ix_broadcast_rcpt_status
+    ON broadcast_recipients(broadcast_id, status);

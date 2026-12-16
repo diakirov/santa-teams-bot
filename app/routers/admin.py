@@ -905,7 +905,7 @@ async def cmd_set_limit(message: Message, command: CommandObject) -> None:
     if len(parts) != 3:
         await message.answer(
             "Формат: /set_limit @username <команди|-> <учасники|->\n"
-            "Наприклад: /set_limit @kyrylo 10 200 або /set_limit @kyrylo - -"
+            "Наприклад: /set_limit @username 10 200 або /set_limit @username - -"
         )
         return
     user = await _resolve_user(parts[0])

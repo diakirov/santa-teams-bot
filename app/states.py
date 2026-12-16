@@ -6,6 +6,7 @@ from aiogram.fsm.state import State, StatesGroup
 class CreateTeam(StatesGroup):
     name = State()
     kind = State()          # постійна / одноразова (inline)
+    delivery = State()      # поштою / особисто (inline)
 
 
 class EnterCode(StatesGroup):
@@ -18,6 +19,7 @@ class FormFill(StatesGroup):
     address = State()
     allergies = State()
     wishes = State()
+    show_username = State()  # чи бачитиме дарувальник @нік (лише кнопками)
     confirm = State()       # підсумок, рішення inline-кнопками
     paused = State()        # анкета на паузі після сторонньої команди
 
@@ -46,3 +48,11 @@ class AdminReply(StatesGroup):
 class UserReply(StatesGroup):
     """Відповідь автора звернення адміну."""
     text = State()
+
+
+class Broadcast(StatesGroup):
+    """Майстер розсилки оголошення (адмін)."""
+    text = State()
+    choose = State()   # прев'ю показано, чекаємо «зараз» / «запланувати»
+    when = State()     # дата й час за Києвом
+    confirm = State()

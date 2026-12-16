@@ -27,3 +27,9 @@ except ValueError:
 DB_PATH = os.getenv("DB_PATH", "./data/santa.db").strip()
 HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "").strip()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+
+# Необов'язково: посилання «підтримати сервер» у /help. Порожньо — рядка немає.
+DONATE_URL = os.getenv("DONATE_URL", "").strip()
+if DONATE_URL and not DONATE_URL.startswith("https://"):
+    print("Увага: DONATE_URL має починатися з https:// — рядок у /help вимкнено", file=sys.stderr)
+    DONATE_URL = ""

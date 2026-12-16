@@ -39,8 +39,10 @@ async def _team_card_payload(team) -> tuple[str, object]:
     status = game["status"] if game else None
     if game:
         players = await repo.game_players_list(game["id"])
-        forms_done = sum(1 for p in players if p["full_name"])
-    text = texts.team_card(team["name"], members, status, forms_done, bool(team["is_temporary"]))
+        forms_done = sum(1 for p in players if p["form_ok"])
+    text = texts.team_card(
+        team["name"], members, status, forms_done, bool(team["is_temporary"]), team["delivery"]
+    )
     return text, kb.team_card_kb(team["id"], status)
 
 
@@ -101,9 +103,13 @@ async def member_card(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
         in_game = any(p["user_id"] == cb.from_user.id for p in players)
         drawn = game["status"] == "drawn"
     members = await repo.member_count(team["id"])
-    text = texts.team_card(team["name"], members, game["status"] if game else None, 0, bool(team["is_temporary"]))
+    text = texts.team_card(
+        team["name"], members, game["status"] if game else None, 0,
+        bool(team["is_temporary"]), team["delivery"],
+    )
     # для учасника лічильник анкет не показуємо — рядок статусу спрощений
-    text = text.split("\n")[0] + ("\nГра: жеребкування проведено 🎲" if drawn else "")
+    lines = text.split("\n")
+    text = lines[0] + ("\nГра: жеребкування проведено 🎲" if drawn else "") + "\n" + lines[-1]
     await cb.message.edit_text(text, reply_markup=kb.member_card_kb(team["id"], in_game, drawn))
     await cb.answer()
 
@@ -158,6 +164,14 @@ async def create_team_temp_ask(cb: CallbackQuery) -> None:
 
 
 @router.callback_query(CreateTeam.kind, kb.FormCb.filter(F.act.in_({"perm", "temp_yes"})))
+async def create_team_delivery_ask(cb: CallbackQuery, callback_data: kb.FormCb, state: FSMContext) -> None:
+    await state.update_data(is_temporary=callback_data.act == "temp_yes")
+    await state.set_state(CreateTeam.delivery)
+    await cb.message.edit_text(texts.CREATE_ASK_DELIVERY, reply_markup=kb.delivery_kb())
+    await cb.answer()
+
+
+@router.callback_query(CreateTeam.delivery, kb.FormCb.filter(F.act.in_({"dpost", "dhand"})))
 async def create_team_final(cb: CallbackQuery, callback_data: kb.FormCb, state: FSMContext, bot: Bot) -> None:
     data = await state.get_data()
     name = data.get("team_name")
@@ -165,12 +179,16 @@ async def create_team_final(cb: CallbackQuery, callback_data: kb.FormCb, state: 
         await state.clear()
         await cb.answer(texts.ERROR, show_alert=True)
         return
-    is_temporary = callback_data.act == "temp_yes"
+    is_temporary = bool(data.get("is_temporary"))
+    delivery = "hand" if callback_data.act == "dhand" else "post"
     code = await _generate_unique_code()
-    team_id = await repo.create_team(cb.from_user.id, name, code, is_temporary)
+    team_id = await repo.create_team(cb.from_user.id, name, code, is_temporary, delivery)
     await state.clear()
     link = await build_invite_link(bot, code)
-    log.info("Команда %s створена користувачем %s (temp=%s)", team_id, cb.from_user.id, is_temporary)
+    log.info(
+        "Команда %s створена користувачем %s (temp=%s, delivery=%s)",
+        team_id, cb.from_user.id, is_temporary, delivery,
+    )
     await cb.message.edit_text(**texts.team_created(name, link, code).as_kwargs())
     await cb.answer()
 
@@ -194,22 +212,28 @@ async def team_members(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
         return
     members = await repo.team_members_list(team["id"])
     game = await repo.active_game(team["id"])
-    with_form = set()
-    if game:
-        players = await repo.game_players_list(game["id"])
-        with_form = {p["user_id"] for p in players if p["full_name"]}
-    lines = []
+    players = await repo.game_players_list(game["id"]) if game else []
+    # form_ok — анкета повна для способу вручення команди (поштою — з телефоном і адресою)
+    has_form = {p["user_id"]: bool(p["form_ok"]) for p in players}
+    incomplete = {p["user_id"] for p in players if p["full_name"] and not p["form_ok"]}
+    ready, no_form, not_in_game, blocked = [], [], [], []
     for m in members:
-        label = f"@{m['username']}" if m["username"] else str(m["user_id"])
-        marks = []
+        label = f"@{m['username']}" if m["username"] else f"id {m['user_id']}"
         if m["user_id"] == team["owner_id"]:
-            marks.append("👑")
+            label += " 👑"
         if m["is_blocked"]:
-            marks.append("🚫")
-        elif m["user_id"] in with_form:
-            marks.append("✅ анкета")
-        lines.append(f"• {label} {' '.join(marks)}".rstrip())
-    await cb.message.answer("Учасники:\n" + "\n".join(lines))
+            blocked.append(label)
+        elif m["user_id"] not in has_form:
+            not_in_game.append(label)
+        elif has_form[m["user_id"]]:
+            ready.append(label)
+        elif m["user_id"] in incomplete:
+            no_form.append(label + " ⚠️ анкета неповна")
+        else:
+            no_form.append(label)
+    await cb.message.answer(texts.members_list(
+        game["status"] if game else None, ready, no_form, not_in_game, blocked,
+    ))
     await cb.answer()
 
 
@@ -226,8 +250,13 @@ async def team_noform(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     if not missing:
         await cb.answer("Всі анкети заповнені 👌", show_alert=True)
         return
-    lines = [f"• @{m['username']}" if m["username"] else f"• id {m['user_id']}" for m in missing]
-    await cb.message.answer("Без анкети:\n" + "\n".join(lines))
+    def label(m) -> str:
+        return f"@{m['username']}" if m["username"] else f"id {m['user_id']}"
+
+    await cb.message.answer(texts.noform_list(
+        [label(m) for m in missing if not m["has_form"]],
+        [label(m) for m in missing if m["has_form"]],
+    ))
     await cb.answer()
 
 
@@ -244,15 +273,28 @@ async def team_remind(cb: CallbackQuery, callback_data: kb.TeamCb, bot: Bot) -> 
     if not missing:
         await cb.answer(texts.REMIND_NOBODY, show_alert=True)
         return
-    sent = 0
+    # два різні нагадування: «заповни анкету» і «доповни телефон/адресу» (з кнопкою)
+    sent = {0: 0, 1: 0}
+    total = {0: 0, 1: 0}
     for m in missing:
+        kind = 1 if m["has_form"] else 0
+        total[kind] += 1
         try:
-            await bot.send_message(m["user_id"], texts.REMIND_TEXT)
-            sent += 1
+            if kind:
+                await bot.send_message(
+                    m["user_id"], texts.remind_incomplete_text(team["name"]),
+                    reply_markup=kb.mydata_kb(game["id"]),
+                )
+            else:
+                await bot.send_message(m["user_id"], texts.REMIND_TEXT)
+            sent[kind] += 1
         except Exception:
             pass
-    log.info("Команда %s: нагадування надіслано %s/%s", team["id"], sent, len(missing))
-    await cb.answer(f"{texts.REMIND_SENT} ({sent}/{len(missing)})", show_alert=True)
+    log.info(
+        "Команда %s: нагадування без анкети %s/%s, неповні %s/%s",
+        team["id"], sent[0], total[0], sent[1], total[1],
+    )
+    await cb.answer(texts.remind_sent(sent[0], total[0], sent[1], total[1]), show_alert=True)
 
 
 @router.callback_query(kb.TeamCb.filter(F.act == "more"))
@@ -263,9 +305,87 @@ async def team_more(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     game = await repo.active_game(team["id"])
     has_open_game = bool(game and game["status"] == "registration")
     await cb.message.edit_reply_markup(
-        reply_markup=kb.team_more_kb(team["id"], has_open_game)
+        reply_markup=kb.team_more_kb(team["id"], has_open_game, team["delivery"])
     )
     await cb.answer()
+
+
+# --- спосіб вручення: поштою / особисто
+
+async def _open_game_for_delivery(cb: CallbackQuery, team):
+    """Перемикати можна лише до жеребкування."""
+    game = await repo.active_game(team["id"])
+    if game is not None and game["status"] != "registration":
+        await cb.answer(texts.DELIVERY_LOCKED, show_alert=True)
+        return None, False
+    return game, True
+
+
+@router.callback_query(kb.TeamCb.filter(F.act == "dhand"))
+async def delivery_to_hand(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
+    team = await _owned_team_or_none(cb, callback_data.team_id)
+    if not team:
+        return
+    _, ok = await _open_game_for_delivery(cb, team)
+    if not ok:
+        return
+    # старі телефони й адреси не стираємо: якщо повернуть «поштою», вони знову знадобляться
+    await repo.set_team_delivery(team["id"], "hand")
+    log.info("Команда %s: подарунки особисто", team["id"])
+    await cb.message.answer(texts.DELIVERY_SWITCHED_HAND)
+    await show_team_card(cb, await repo.get_team(team["id"]))
+
+
+@router.callback_query(kb.TeamCb.filter(F.act == "dpost"))
+async def delivery_to_post(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
+    team = await _owned_team_or_none(cb, callback_data.team_id)
+    if not team:
+        return
+    game, ok = await _open_game_for_delivery(cb, team)
+    if not ok:
+        return
+    missing = await repo.users_missing_delivery(game["id"]) if game else []
+    if missing:
+        await cb.message.edit_text(
+            texts.DELIVERY_SWITCH_POST_CONFIRM.format(n=len(missing)),
+            reply_markup=kb.confirm_kb(
+                kb.TeamCb(act="dpostgo", team_id=team["id"]),
+                kb.TeamCb(act="card", team_id=team["id"]),
+            ),
+        )
+        await cb.answer()
+        return
+    await _switch_to_post(cb, team, game, [])
+
+
+@router.callback_query(kb.TeamCb.filter(F.act == "dpostgo"))
+async def delivery_to_post_go(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
+    team = await _owned_team_or_none(cb, callback_data.team_id)
+    if not team:
+        return
+    game, ok = await _open_game_for_delivery(cb, team)
+    if not ok:
+        return
+    missing = await repo.users_missing_delivery(game["id"]) if game else []
+    await _switch_to_post(cb, team, game, missing)
+
+
+async def _switch_to_post(cb: CallbackQuery, team, game, missing: list[int]) -> None:
+    await repo.set_team_delivery(team["id"], "post")
+    sent = 0
+    for user_id in missing:
+        try:
+            await cb.bot.send_message(
+                user_id, texts.delivery_now_post_notice(team["name"]),
+                reply_markup=kb.mydata_kb(game["id"]),
+            )
+            sent += 1
+        except Exception:
+            pass
+    log.info("Команда %s: подарунки поштою, попросили доповнити %s/%s",
+             team["id"], sent, len(missing))
+    await cb.message.answer(texts.DELIVERY_SWITCHED_POST)
+    await show_team_card(cb, await repo.get_team(team["id"]))
 
 
 # --- додати вручну

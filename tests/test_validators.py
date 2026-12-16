@@ -63,9 +63,9 @@ def test_phone_rejects():
 
 
 def test_short_name():
-    assert format_short_name("Петренко Іван Миколайович") == "Петренко І."
-    assert format_short_name("Петренко") == "Петренко"
-    assert format_short_name("Коваль Анна-Марія") == "Коваль А."
+    assert format_short_name("Тестенко Тест Тестович") == "Тестенко Т."
+    assert format_short_name("Тестенко") == "Тестенко"
+    assert format_short_name("Тестенко Тест-Марія") == "Тестенко Т."
     assert format_short_name("") == ""
 
 
@@ -88,14 +88,14 @@ def test_ban_reason_normalizes_whitespace():
 
 
 def test_parse_member_tokens_formats():
-    assert parse_member_tokens("@vasya") == ["vasya"]
-    assert parse_member_tokens("vasya, @petya;  123456") == ["vasya", "petya", "123456"]
+    assert parse_member_tokens("@test_vasya") == ["test_vasya"]
+    assert parse_member_tokens("test_vasya, @test_petya;  123456") == ["test_vasya", "test_petya", "123456"]
     assert parse_member_tokens("@a\n@b\n@c") == ["a", "b", "c"]
     assert parse_member_tokens("@a @b @c") == ["a", "b", "c"]
 
 
 def test_parse_member_tokens_dedupes_case_insensitive():
-    assert parse_member_tokens("@Vasya, vasya, @VASYA") == ["Vasya"]
+    assert parse_member_tokens("@Test_vasya, test_vasya, @TEST_VASYA") == ["Test_vasya"]
 
 
 def test_parse_member_tokens_empty():

@@ -128,12 +128,13 @@ async def registration_open() -> bool:
 # ------------------------------------------------------------------ teams
 
 async def create_team(
-    owner_id: int, name: str, invite_code: str, is_temporary: bool
+    owner_id: int, name: str, invite_code: str, is_temporary: bool,
+    delivery: str = "post",
 ) -> int:
     cur = await db().execute(
-        "INSERT INTO teams (owner_id, name, invite_code, is_temporary, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (owner_id, name, invite_code, 1 if is_temporary else 0, now()),
+        "INSERT INTO teams (owner_id, name, invite_code, is_temporary, delivery, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (owner_id, name, invite_code, 1 if is_temporary else 0, delivery, now()),
     )
     team_id = cur.lastrowid
     await db().execute(
@@ -165,6 +166,21 @@ async def get_team_by_code(code: str) -> Row | None:
         "SELECT * FROM teams WHERE upper(invite_code)=upper(?)", (code.strip(),)
     )
     return await cur.fetchone()
+
+
+async def set_team_delivery(team_id: int, delivery: str) -> None:
+    await db().execute("UPDATE teams SET delivery=? WHERE id=?", (delivery, team_id))
+    await db().commit()
+
+
+async def game_delivery(game_id: int) -> str:
+    """Як вручають подарунки в грі: 'post' | 'hand' (режим її команди)."""
+    cur = await db().execute(
+        "SELECT t.delivery FROM games g JOIN teams t ON t.id=g.team_id WHERE g.id=?",
+        (game_id,),
+    )
+    row = await cur.fetchone()
+    return row["delivery"] if row else "post"
 
 
 async def set_invite_code(team_id: int, code: str) -> None:
@@ -316,11 +332,20 @@ async def last_drawn_at(team_id: int) -> str | None:
     return row["d"] if row else None
 
 
+# Анкета повна, якщо вона є і (команда дарує особисто або є телефон і адреса).
+# Неповна буває, коли команду перемкнули з «особисто» на «поштою».
+_FORM_OK = (
+    "(f.user_id IS NOT NULL AND (t.delivery='hand' OR (f.phone<>'' AND f.address<>'')))"
+)
+
+
 async def game_players_list(game_id: int) -> list[Row]:
+    """full_name — з анкети (для показу), form_ok — чи анкета повна для гри."""
     cur = await db().execute(
-        "SELECT p.user_id, u.username, f.full_name "
+        f"SELECT p.user_id, u.username, f.full_name, {_FORM_OK} AS form_ok "
         "FROM game_players p "
         "JOIN users u ON u.id=p.user_id "
+        "JOIN games g ON g.id=p.game_id JOIN teams t ON t.id=g.team_id "
         "LEFT JOIN forms f ON f.game_id=p.game_id AND f.user_id=p.user_id "
         "WHERE p.game_id=? ORDER BY p.joined_at",
         (game_id,),
@@ -359,26 +384,42 @@ async def upsert_form(game_id: int, user_id: int, data: dict[str, Any]) -> None:
     ts = now()
     await db().execute(
         "INSERT INTO forms (game_id, user_id, full_name, phone, address, allergies, wishes, "
-        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "show_username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(game_id, user_id) DO UPDATE SET full_name=excluded.full_name, "
         "phone=excluded.phone, address=excluded.address, allergies=excluded.allergies, "
-        "wishes=excluded.wishes, updated_at=excluded.updated_at",
+        "wishes=excluded.wishes, show_username=excluded.show_username, "
+        "updated_at=excluded.updated_at",
         (
             game_id, user_id, data["full_name"], data["phone"], data["address"],
-            data["allergies"], data["wishes"], ts, ts,
+            data["allergies"], data["wishes"], data.get("show_username"), ts, ts,
         ),
     )
     await db().commit()
 
 
 async def users_without_form(game_id: int) -> list[Row]:
+    """Без анкети або з неповною (бракує телефону/адреси в команді «поштою»).
+    has_form: 0 — анкети немає зовсім, 1 — є, але неповна."""
     cur = await db().execute(
-        "SELECT p.user_id, u.username FROM game_players p JOIN users u ON u.id=p.user_id "
-        "WHERE p.game_id=? AND NOT EXISTS "
-        "(SELECT 1 FROM forms f WHERE f.game_id=p.game_id AND f.user_id=p.user_id)",
+        "SELECT p.user_id, u.username, f.user_id IS NOT NULL AS has_form "
+        "FROM game_players p JOIN users u ON u.id=p.user_id "
+        "JOIN games g ON g.id=p.game_id JOIN teams t ON t.id=g.team_id "
+        "LEFT JOIN forms f ON f.game_id=p.game_id AND f.user_id=p.user_id "
+        f"WHERE p.game_id=? AND NOT {_FORM_OK}",
         (game_id,),
     )
     return list(await cur.fetchall())
+
+
+async def users_missing_delivery(game_id: int) -> list[int]:
+    """Хто заповнив анкету, але без телефону чи адреси (для перемикання на «поштою»)."""
+    cur = await db().execute(
+        "SELECT f.user_id FROM forms f JOIN game_players p "
+        "ON p.game_id=f.game_id AND p.user_id=f.user_id "
+        "WHERE f.game_id=? AND (f.phone='' OR f.address='')",
+        (game_id,),
+    )
+    return [row["user_id"] for row in await cur.fetchall()]
 
 
 async def open_games_of_user(user_id: int) -> list[Row]:
@@ -470,7 +511,7 @@ async def reset_draw(game_id: int) -> None:
 async def drawn_games_of_user(user_id: int) -> list[Row]:
     """Для /myreceiver: усі drawn-ігри, де користувач дарує."""
     cur = await db().execute(
-        "SELECT g.id AS game_id, t.name AS team_name, p.receiver_id "
+        "SELECT g.id AS game_id, t.name AS team_name, t.delivery, p.receiver_id "
         "FROM pairs p JOIN games g ON g.id=p.game_id JOIN teams t ON t.id=g.team_id "
         "WHERE p.giver_id=? AND g.status='drawn'",
         (user_id,),
@@ -533,10 +574,14 @@ async def archive_and_purge_temp_team(team_id: int, game_id: int) -> None:
         await db().execute(
             "INSERT INTO forms_archive (team_id, team_name, game_id, owner_id, user_id, "
             "full_name, phone, address, allergies, wishes, archived_at) "
-            "SELECT ?, ?, f.game_id, ?, f.user_id, "
-            "f.full_name, f.phone, f.address, f.allergies, f.wishes, ? "
+            "SELECT ?, ?, f.game_id, ?, f.user_id, f.full_name, "
+            # команда дарувала особисто — старі телефон і адресу в архів не несемо
+            "CASE WHEN ?='hand' THEN '' ELSE f.phone END, "
+            "CASE WHEN ?='hand' THEN '' ELSE f.address END, "
+            "f.allergies, f.wishes, ? "
             "FROM forms f WHERE f.game_id=?",
-            (team_id, team["name"], team["owner_id"], now(), game_id),
+            (team_id, team["name"], team["owner_id"], team["delivery"], team["delivery"],
+             now(), game_id),
         )
         await db().execute("DELETE FROM forms WHERE game_id=?", (game_id,))
         await db().execute("UPDATE teams SET is_archived=1 WHERE id=?", (team_id,))
@@ -739,6 +784,7 @@ async def delete_user_data(user_id: int) -> dict[str, int]:
     archive_deleted = cur.rowcount
     cur = await db().execute("DELETE FROM events WHERE user_id=?", (user_id,))
     events_deleted = cur.rowcount
+    await db().execute("DELETE FROM broadcast_recipients WHERE user_id=?", (user_id,))
     await db().commit()
     return {"forms": forms_deleted, "archive": archive_deleted, "events": events_deleted}
 
@@ -867,3 +913,130 @@ async def problem_actions(since: str, limit: int = 10) -> list[Row]:
         (since, limit),
     )
     return list(await cur.fetchall())
+
+
+# ------------------------------------------------------------------ розсилки (services/broadcast.py)
+
+async def broadcast_audience_count() -> int:
+    """Скільки людей отримало б розсилку зараз: усі, крім забанених."""
+    cur = await db().execute("SELECT COUNT(*) AS n FROM users WHERE is_banned=0")
+    return (await cur.fetchone())["n"]
+
+
+async def create_broadcast(
+    text: str, entities: str | None, start_at: str, created_by: int
+) -> int:
+    cur = await db().execute(
+        "INSERT INTO broadcasts (text, entities, start_at, created_by, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (text, entities, start_at, created_by, now()),
+    )
+    await db().commit()
+    return cur.lastrowid
+
+
+async def get_broadcast(broadcast_id: int) -> Row | None:
+    cur = await db().execute("SELECT * FROM broadcasts WHERE id=?", (broadcast_id,))
+    return await cur.fetchone()
+
+
+async def recent_broadcasts(limit: int = 5) -> list[Row]:
+    """Активні (заплановані, що йдуть) спершу, далі найсвіжіші завершені."""
+    cur = await db().execute(
+        "SELECT * FROM broadcasts ORDER BY status IN ('scheduled','running') DESC, id DESC "
+        "LIMIT ?",
+        (limit,),
+    )
+    return list(await cur.fetchall())
+
+
+async def next_due_broadcast(now_iso: str) -> Row | None:
+    """Розсилка, яку пора слати: та, що вже йде (рестарт посеред), або запланована
+    з настаючим часом старту — найраніша."""
+    cur = await db().execute(
+        "SELECT * FROM broadcasts WHERE status='running' "
+        "OR (status='scheduled' AND start_at<=?) "
+        "ORDER BY status='running' DESC, start_at, id LIMIT 1",
+        (now_iso,),
+    )
+    return await cur.fetchone()
+
+
+async def start_broadcast(broadcast_id: int) -> bool:
+    """scheduled → running із фіксацією списку отримувачів. False — розсилку скасували.
+
+    Спершу список, потім статус: з'єднання спільне, і чужий commit() між двома
+    запитами може зафіксувати лише перший. Список без статусу безпечний —
+    наступний виклик повторить обидва (INSERT OR IGNORE), а статус без списку
+    дав би «завершену» розсилку нікому.
+    """
+    await db().execute(
+        "INSERT OR IGNORE INTO broadcast_recipients (broadcast_id, user_id) "
+        "SELECT ?, id FROM users WHERE is_banned=0 "
+        "AND EXISTS (SELECT 1 FROM broadcasts WHERE id=? AND status='scheduled')",
+        (broadcast_id, broadcast_id),
+    )
+    cur = await db().execute(
+        "UPDATE broadcasts SET status='running', started_at=? WHERE id=? AND status='scheduled'",
+        (now(), broadcast_id),
+    )
+    await db().commit()
+    return cur.rowcount > 0
+
+
+async def broadcast_pending(broadcast_id: int, limit: int = 50) -> list[int]:
+    cur = await db().execute(
+        "SELECT user_id FROM broadcast_recipients WHERE broadcast_id=? AND status='pending' "
+        "ORDER BY user_id LIMIT ?",
+        (broadcast_id, limit),
+    )
+    return [r["user_id"] for r in await cur.fetchall()]
+
+
+async def mark_broadcast_recipient(
+    broadcast_id: int, user_id: int, status: str, error: str | None = None
+) -> None:
+    await db().execute(
+        "UPDATE broadcast_recipients SET status=?, error=?, done_at=? "
+        "WHERE broadcast_id=? AND user_id=?",
+        (status, error, now(), broadcast_id, user_id),
+    )
+    await db().commit()
+
+
+async def broadcast_counts(broadcast_id: int) -> dict[str, int]:
+    """{'pending', 'sent', 'failed', 'blocked', 'total'} — нулі, якщо ще не стартувала."""
+    cur = await db().execute(
+        "SELECT status, COUNT(*) AS n FROM broadcast_recipients WHERE broadcast_id=? "
+        "GROUP BY status",
+        (broadcast_id,),
+    )
+    counts = {"pending": 0, "sent": 0, "failed": 0, "blocked": 0}
+    for r in await cur.fetchall():
+        counts[r["status"]] = r["n"]
+    counts["total"] = sum(counts.values())
+    return counts
+
+
+async def finish_broadcast(broadcast_id: int) -> bool:
+    cur = await db().execute(
+        "UPDATE broadcasts SET status='done', finished_at=? WHERE id=? AND status='running'",
+        (now(), broadcast_id),
+    )
+    await db().commit()
+    return cur.rowcount > 0
+
+
+async def cancel_broadcast(broadcast_id: int, actor_id: int) -> str | None:
+    """Скасовує заплановану або зупиняє ту, що йде. Повертає попередній статус
+    або None, якщо скасовувати вже нічого (завершена / скасована)."""
+    row = await get_broadcast(broadcast_id)
+    if row is None or row["status"] not in ("scheduled", "running"):
+        return None
+    cur = await db().execute(
+        "UPDATE broadcasts SET status='cancelled', finished_at=?, cancelled_by=? "
+        "WHERE id=? AND status=?",
+        (now(), actor_id, broadcast_id, row["status"]),
+    )
+    await db().commit()
+    return row["status"] if cur.rowcount else None

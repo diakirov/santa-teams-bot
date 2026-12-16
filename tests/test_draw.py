@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from app.services.draw import make_pairs
+from app.services.draw import make_pairs, order_as_chain
 
 
 @pytest.mark.parametrize("n", [2, 3, 5, 15, 50])
@@ -39,3 +39,21 @@ def test_too_few_players():
         make_pairs([1])
     with pytest.raises(ValueError):
         make_pairs([])
+
+
+@pytest.mark.parametrize("n", [2, 3, 10, 50])
+def test_chain_order_changes_only_order(n):
+    random.seed(n)
+    stored = sorted(make_pairs(list(range(n))))  # так пари лежать у базі: за id дарувальника
+    chain = order_as_chain(stored)
+    assert sorted(chain) == stored  # ті самі пари, жодної не загублено
+    assert chain[0] == stored[0]
+    # отримувач рядка — дарувальник наступного, останній замикає кільце
+    for i, (_, receiver) in enumerate(chain):
+        assert receiver == chain[(i + 1) % n][0]
+
+
+def test_chain_order_survives_broken_and_separate_rings():
+    pairs = [(1, 2), (2, 1), (3, 4), (5, 3)]
+    assert order_as_chain(pairs) == [(1, 2), (2, 1), (3, 4), (5, 3)]
+    assert order_as_chain([]) == []

@@ -75,6 +75,7 @@ async def setup(d: Driver) -> None:
     await d.send(OWNER, "➕ Створити команду")
     await d.send(OWNER, "Відділ тестування")
     await d.press(OWNER, "Постійна команда")
+    await d.press(OWNER, "Поштою")
     code = d.last_text(OWNER).split("start=")[1].split()[0]
     for uid in (BOB, CAT):
         await d.send(uid, f"/start {code}")

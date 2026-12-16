@@ -14,6 +14,8 @@ from app.db import core, repo
 from app.db.fsm_storage import SQLiteStorage
 from app.routers import routers
 from app.middlewares import events
+from app.middlewares.net_retry import ConnectRetryMiddleware
+from app.services.broadcast import broadcast_task
 from app.services.monitor import (
     daily_task,
     healthcheck_task,
@@ -100,6 +102,8 @@ async def main() -> None:
     runtime.throttling_middleware.set_admins(await repo.admin_ids(ADMIN_ID), ADMIN_ID)
 
     bot = Bot(token=BOT_TOKEN)  # parse_mode за замовчуванням вимкнений — дані юзерів завжди plain text
+    # повтор, коли зʼєднання з Telegram не встановилось (дублів не буде — див. net_retry)
+    bot.session.middleware(ConnectRetryMiddleware())
     dp = build_dispatcher()
 
     await bot.set_my_commands(COMMANDS)
@@ -112,6 +116,7 @@ async def main() -> None:
         asyncio.create_task(daily_task()),
         asyncio.create_task(resources_task(bot)),
         asyncio.create_task(lifecycle_task(bot)),
+        asyncio.create_task(broadcast_task(bot, DB_PATH)),
         asyncio.create_task(events.flush_task()),
     ]
     try:

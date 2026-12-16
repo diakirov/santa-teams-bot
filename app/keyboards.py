@@ -122,13 +122,20 @@ def team_card_kb(team_id: int, status: str | None) -> InlineKeyboardMarkup:
     return _kb(*rows)
 
 
-def team_more_kb(team_id: int, has_open_game: bool = False) -> InlineKeyboardMarkup:
+def team_more_kb(
+    team_id: int, has_open_game: bool = False, delivery: str = "post"
+) -> InlineKeyboardMarkup:
     rows = [
         [_btn("➕ Додати вручну", TeamCb(act="add", team_id=team_id))],
         [_btn("➖ Видалити учасника", TeamCb(act="del", team_id=team_id))],
     ]
     if has_open_game:
         rows.append([_btn("⏸ Пропустити цю гру", TeamCb(act="skip", team_id=team_id))])
+        # кнопка несе цільовий режим, а не «перемкнути»: застаріле меню не фліпне назад
+        if delivery == "hand":
+            rows.append([_btn("📦 Дарувати поштою", TeamCb(act="dpost", team_id=team_id))])
+        else:
+            rows.append([_btn("🤝 Дарувати особисто", TeamCb(act="dhand", team_id=team_id))])
     rows += [
         [_btn("🚫 Заблокувати в команді", TeamCb(act="block", team_id=team_id))],
         [_btn("⚠️ Поскаржитись адміну", TeamCb(act="report", team_id=team_id))],
@@ -158,6 +165,18 @@ def pick_member_kb(team_id: int, act: str, members) -> InlineKeyboardMarkup:
     return _kb(*rows)
 
 
+def draw_confirm_kb(team_id: int, game_id: int, own: str | None) -> InlineKeyboardMarkup:
+    """Підтвердження жеребкування; організатору без повної анкети — кнопка до неї."""
+    rows = [[
+        _btn("🎲 Провести", TeamCb(act="drawgo", team_id=team_id)),
+        _btn("✖️ Скасувати", TeamCb(act="card", team_id=team_id)),
+    ]]
+    if own:
+        label = "📝 Заповнити мою анкету" if own == "missing" else "📝 Доповнити мою анкету"
+        rows.append([_btn(label, FormCb(act="fill" if own == "missing" else "edit", game_id=game_id))])
+    return _kb(*rows)
+
+
 def confirm_kb(yes_cb: CallbackData, no_cb: CallbackData, yes_text: str = "✅ Так") -> InlineKeyboardMarkup:
     return _kb([_btn(yes_text, yes_cb), _btn("✖️ Скасувати", no_cb)])
 
@@ -166,6 +185,13 @@ def team_type_kb() -> InlineKeyboardMarkup:
     return _kb(
         [_btn("♻️ Постійна команда", FormCb(act="perm"))],
         [_btn("1️⃣ Одноразова гра", FormCb(act="temp"))],
+    )
+
+
+def delivery_kb() -> InlineKeyboardMarkup:
+    return _kb(
+        [_btn("📦 Поштою", FormCb(act="dpost"))],
+        [_btn("🤝 Особисто", FormCb(act="dhand"))],
     )
 
 
@@ -178,7 +204,22 @@ def temp_confirm_kb() -> InlineKeyboardMarkup:
 
 # ------------------------------------------------------------------ анкета
 
-def form_confirm_kb() -> InlineKeyboardMarkup:
+def form_confirm_kb(delivery: str = "post", with_username: bool = False) -> InlineKeyboardMarkup:
+    """delivery='hand' — без телефону й адреси; with_username — @нік є і про його
+    показ уже спитали, тож відповідь можна змінити."""
+    last_fixes = [_btn("✏️ Побажання", FormCb(act="fix_wishes"))]
+    if with_username:
+        last_fixes.append(_btn("✏️ Юзернейм", FormCb(act="fix_username")))
+    if delivery == "hand":
+        return _kb(
+            [_btn("✅ Все вірно", FormCb(act="save"))],
+            [
+                _btn("✏️ Ім'я", FormCb(act="fix_full_name")),
+                _btn("✏️ Алергії", FormCb(act="fix_allergies")),
+            ],
+            last_fixes,
+            [_btn("🔄 Почати спочатку", FormCb(act="restart"))],
+        )
     return _kb(
         [_btn("✅ Все вірно", FormCb(act="save"))],
         [
@@ -189,7 +230,7 @@ def form_confirm_kb() -> InlineKeyboardMarkup:
             _btn("✏️ Адреса", FormCb(act="fix_address")),
             _btn("✏️ Алергії", FormCb(act="fix_allergies")),
         ],
-        [_btn("✏️ Побажання", FormCb(act="fix_wishes"))],
+        last_fixes,
         [_btn("🔄 Почати спочатку", FormCb(act="restart"))],
     )
 
@@ -215,6 +256,13 @@ def quick_allergies_kb() -> InlineKeyboardMarkup:
 
 def quick_wishes_kb() -> InlineKeyboardMarkup:
     return _kb([_btn("🙅 Немає", FormCb(act="q_wishes"))])
+
+
+def show_username_kb() -> InlineKeyboardMarkup:
+    return _kb(
+        [_btn("👁 Так, показувати", FormCb(act="u_show"))],
+        [_btn("🙈 Ні, не показувати", FormCb(act="u_hide"))],
+    )
 
 
 def form_reuse_kb() -> InlineKeyboardMarkup:
@@ -254,6 +302,7 @@ def admin_menu_kb(registration_open: bool, is_main_admin: bool = False) -> Inlin
         [_btn("👑 Запити ролей", AdminCb(act="roles"))],
         [_btn("👥 Люди з ролями", AdminCb(act="people"))],
         [_btn("⚙️ Ліміти", AdminCb(act="limits"))],
+        [_btn("📣 Розсилка", BcCb(act="start"))],
     ]
     # вимикач реєстрації — лише головному адміну
     if is_main_admin:
@@ -377,3 +426,43 @@ def archive_list_kb(items) -> InlineKeyboardMarkup:
 
 def back_to_card_kb(team_id: int) -> InlineKeyboardMarkup:
     return _kb([_btn("⬅️ Назад до картки", TeamCb(act="card", team_id=team_id))])
+
+
+# ------------------------------------------------------------------ розсилка оголошень (адмін)
+
+class BcCb(CallbackData, prefix="bc"):
+    act: str
+    bid: int = 0
+
+
+def broadcast_when_kb() -> InlineKeyboardMarkup:
+    return _kb(
+        [_btn("🚀 Зараз", BcCb(act="now")), _btn("🗓 Запланувати", BcCb(act="plan"))],
+        [_btn("✏️ Інший текст", BcCb(act="retext")), _btn("✖️ Скасувати", BcCb(act="drop"))],
+    )
+
+
+def broadcast_confirm_kb() -> InlineKeyboardMarkup:
+    return _kb(
+        [_btn("✅ Підтвердити", BcCb(act="go"))],
+        [_btn("⬅️ Змінити час", BcCb(act="rewhen")), _btn("✖️ Скасувати", BcCb(act="drop"))],
+    )
+
+
+def broadcast_card_kb(bid: int, status: str) -> InlineKeyboardMarkup | None:
+    rows = []
+    if status in ("scheduled", "running"):
+        rows.append([_btn("🔄 Оновити", BcCb(act="card", bid=bid))])
+    rows.append([_btn("👁 Текст", BcCb(act="show", bid=bid))])
+    if status == "scheduled":
+        rows.append([_btn("✖️ Скасувати розсилку", BcCb(act="cancel_ask", bid=bid))])
+    elif status == "running":
+        rows.append([_btn("⛔ Зупинити", BcCb(act="cancel_ask", bid=bid))])
+    return _kb(*rows)
+
+
+def broadcast_cancel_kb(bid: int) -> InlineKeyboardMarkup:
+    return _kb([
+        _btn("Так", BcCb(act="cancel_yes", bid=bid)),
+        _btn("Ні", BcCb(act="card", bid=bid)),
+    ])

@@ -3,7 +3,7 @@
 import asyncio
 import os
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("BOT_TOKEN", "42:TEST")
 os.environ.setdefault("ADMIN_ID", "999")
@@ -114,16 +114,24 @@ async def _seed(db_path) -> dict[str, int]:
 
 
 def test_full_pass_warns_then_finishes(tmp_path):
+    # repo пише warned_at/finished_at справжнім годинником — підміняємо його
+    # симульованим, інакше тест залежить від того, який сьогодні день
+    clock = [NOW]
+
+    async def run_at(bot, when):
+        clock[0] = when
+        return await lifecycle.run(bot, when)
+
     async def scenario():
         ids = await _seed(tmp_path / "t.db")
         bot = AsyncMock()
         try:
-            first = await lifecycle.run(bot, NOW)
+            first = await run_at(bot, NOW)
             assert first == {"warned": 2, "finished": 0}  # свіжа гра не чіпається
             assert bot.send_message.await_count == 2
 
             # через 3 дні: гра з жеребкуванням завершується, відкрита ще чекає (7 днів)
-            later = await lifecycle.run(bot, NOW + timedelta(days=3, minutes=1))
+            later = await run_at(bot, NOW + timedelta(days=3, minutes=1))
             assert later == {"warned": 0, "finished": 1}
             g = await repo.get_game(ids["temp_overdue"])
             assert g["status"] == "finished" and g["auto_finished"] == 1
@@ -131,7 +139,7 @@ def test_full_pass_warns_then_finishes(tmp_path):
             cur = await core.db().execute("SELECT COUNT(*) FROM forms_archive")
             assert (await cur.fetchone())[0] == 1
 
-            final = await lifecycle.run(bot, NOW + timedelta(days=7, minutes=1))
+            final = await run_at(bot, NOW + timedelta(days=7, minutes=1))
             assert final == {"warned": 0, "finished": 1}
             g = await repo.get_game(ids["perm_open_old"])
             assert g["status"] == "finished"
@@ -141,7 +149,8 @@ def test_full_pass_warns_then_finishes(tmp_path):
         finally:
             await core.close()
 
-    asyncio.run(scenario())
+    with patch.object(repo, "now", lambda: iso(clock[0])):
+        asyncio.run(scenario())
 
 
 def test_year_purge_removes_only_old_finished_forms(tmp_path):

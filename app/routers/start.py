@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 from app import keyboards as kb
 from app import texts
-from app.config import ADMIN_ID
+from app.config import ADMIN_ID, DONATE_URL
 from app.db import repo
 from aiogram.types import ReplyParameters
 
@@ -60,9 +60,8 @@ async def help_cmd(message: Message) -> None:
             limits.max_teams(role, user["max_teams_override"], defaults),
             limits.max_members(role, None, user["max_members_override"], defaults),
         )
-    await message.answer(
-        texts.help_text(role, limits.retention_days(role), user_limits)
-    )
+    body = texts.help_text(role, limits.retention_days(role), user_limits)
+    await message.answer(**texts.with_donate(body, DONATE_URL).as_kwargs())
 
 
 # ------------------------------------------------------------------ фідбек на бота

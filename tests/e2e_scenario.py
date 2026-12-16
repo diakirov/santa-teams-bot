@@ -31,6 +31,8 @@ async def fill_form(d: Driver, uid: int) -> None:
     else:
         for answer in FORM[uid]:
             await d.send(uid, answer)
+    # Боб свій юзернейм ховає, решта показує
+    await d.press(uid, "Ні, не показувати" if uid == BOB else "Так, показувати")
     await d.press(uid, "Все вірно")
 
 
@@ -59,6 +61,7 @@ async def _scenario(d: Driver) -> None:
     await d.send(OWNER, "➕ Створити команду")
     await d.send(OWNER, "Відділ тестування")
     await d.press(OWNER, "Постійна команда")
+    await d.press(OWNER, "Поштою")
     code = re.search(r"start=(\S+)", d.last_text(OWNER)).group(1)
 
     # двоє вступають: один за посиланням, другий вводить код руками

@@ -23,15 +23,26 @@ router = Router(name="game")
 STALE_DAYS = 300
 
 
-async def _eligible_players(game_id: int) -> tuple[list[int], list[str]]:
-    """(гравці з анкетами, підписи тих, хто без анкети)."""
+def _label(p) -> str:
+    return f"@{p['username']}" if p["username"] else f"id {p['user_id']}"
+
+
+async def _eligible_players(
+    game_id: int, me: int | None = None
+) -> tuple[list[int], list[str], list[str], str | None]:
+    """(гравці з повними анкетами, хто без анкети, у кого анкета неповна, стан моєї
+    анкети). me — організатор: його не кладемо в списки, а повертаємо окремо
+    ('missing' / 'incomplete' / None), щоб сказати йому про це прямо."""
     players = await repo.game_players_list(game_id)
-    with_form = [p["user_id"] for p in players if p["full_name"]]
-    without = [
-        f"@{p['username']}" if p["username"] else f"id {p['user_id']}"
-        for p in players if not p["full_name"]
-    ]
-    return with_form, without
+    with_form = [p["user_id"] for p in players if p["form_ok"]]
+    own = None
+    for p in players:
+        if p["user_id"] == me and not p["form_ok"]:
+            own = "incomplete" if p["full_name"] else "missing"
+    others = [p for p in players if p["user_id"] != me and not p["form_ok"]]
+    without = [_label(p) for p in others if not p["full_name"]]
+    incomplete = [_label(p) for p in others if p["full_name"]]
+    return with_form, without, incomplete, own
 
 
 # ------------------------------------------------------------------ жеребкування
@@ -72,17 +83,13 @@ async def _draw_precheck(cb: CallbackQuery, team) -> None:
     if game is None or game["status"] != "registration":
         await cb.answer(texts.DRAW_ALREADY, show_alert=True)
         return
-    eligible, without = await _eligible_players(game["id"])
+    eligible, without, incomplete, own = await _eligible_players(game["id"], cb.from_user.id)
     if len(eligible) < 2:
         await cb.answer(texts.DRAW_NOT_ENOUGH, show_alert=True)
         return
     await cb.message.edit_text(
-        texts.draw_confirm(len(eligible), without),
-        reply_markup=kb.confirm_kb(
-            kb.TeamCb(act="drawgo", team_id=team["id"]),
-            kb.TeamCb(act="card", team_id=team["id"]),
-            yes_text="🎲 Провести",
-        ),
+        texts.draw_confirm(len(eligible), without, incomplete, own),
+        reply_markup=kb.draw_confirm_kb(team["id"], game["id"], own),
     )
     await cb.answer()
 
@@ -96,7 +103,7 @@ async def draw_go(cb: CallbackQuery, callback_data: kb.TeamCb, bot: Bot) -> None
     if game is None or game["status"] != "registration":
         await cb.answer(texts.DRAW_ALREADY, show_alert=True)
         return
-    eligible, _ = await _eligible_players(game["id"])
+    eligible, _, _, _ = await _eligible_players(game["id"])
     if len(eligible) < 2:
         await cb.answer(texts.DRAW_NOT_ENOUGH, show_alert=True)
         return
@@ -138,6 +145,13 @@ async def pairs_warn(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     team = await _owned_team_or_none(cb, callback_data.team_id)
     if not team:
         return
+    game = await repo.active_game(team["id"])
+    if game is not None and game["status"] == "drawn":
+        pairs = await repo.pairs_of_game(game["id"])
+        if not any(cb.from_user.id in (p["giver_id"], p["receiver_id"]) for p in pairs):
+            # організатор сам не грає — спойлерити йому нічого
+            await _show_pairs(cb, team, game)
+            return
     await cb.message.edit_text(
         texts.PAIRS_WARNING,
         reply_markup=kb.confirm_kb(
@@ -186,20 +200,30 @@ async def pairs_show_final(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     await _show_pairs(cb, team, game)
 
 
+async def _pair_label(game_id: int, user_id: int) -> str:
+    """ПІБ може бути чужим (посилку оформлюють на іншого) — @нік показує, хто це."""
+    form = await repo.get_form(game_id, user_id)
+    user = await repo.get_user(user_id)
+    name = validators.format_short_name(form["full_name"]) if form else f"id {user_id}"
+    return f"{name} (@{user['username']})" if user and user["username"] else name
+
+
 async def _show_pairs(cb: CallbackQuery, team, game) -> None:
-    pairs = await repo.pairs_of_game(game["id"])
-    lines = []
-    for p in pairs:
-        giver = await repo.get_form(game["id"], p["giver_id"])
-        receiver = await repo.get_form(game["id"], p["receiver_id"])
-        g = validators.format_short_name(giver["full_name"]) if giver else f"id {p['giver_id']}"
-        r = validators.format_short_name(receiver["full_name"]) if receiver else f"id {p['receiver_id']}"
-        lines.append(f"{g} → {r}")
+    pairs = [(p["giver_id"], p["receiver_id"]) for p in await repo.pairs_of_game(game["id"])]
+    labels = {giver: await _pair_label(game["id"], giver) for giver, _ in pairs}
+    lines = [
+        f"{labels[giver]} → {labels.get(receiver) or await _pair_label(game['id'], receiver)}"
+        for giver, receiver in draw_service.order_as_chain(pairs)
+    ]
     log.info("Організатор %s відкрив пари гри %s", cb.from_user.id, game["id"])
-    await cb.message.edit_text(
-        "Пари 🎁\n\n" + "\n".join(lines),
-        reply_markup=kb.back_to_card_kb(team["id"]),
-    )
+    parts = texts.pairs_list(lines)
+    back = kb.back_to_card_kb(team["id"])
+    for i, part in enumerate(parts):
+        markup = back if i == len(parts) - 1 else None  # «Назад» — під останньою частиною
+        if i == 0:
+            await cb.message.edit_text(part, reply_markup=markup)
+        else:
+            await cb.message.answer(part, reply_markup=markup)
     await cb.answer()
 
 
@@ -360,6 +384,10 @@ async def my_receiver(message: Message) -> None:
     for g in games:
         form = await repo.get_form(g["game_id"], g["receiver_id"])
         if form:
-            await message.answer(texts.receiver_message(g["team_name"], dict(form)))
+            receiver = await repo.get_user(g["receiver_id"])
+            await message.answer(texts.receiver_message(
+                g["team_name"], dict(form), g["delivery"],
+                receiver["username"] if receiver else None,
+            ))
         else:
             await message.answer(texts.NO_RECEIVER)

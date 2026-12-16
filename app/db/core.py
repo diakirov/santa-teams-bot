@@ -2,6 +2,7 @@
 
 import logging
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,6 +11,10 @@ import aiosqlite
 log = logging.getLogger(__name__)
 
 _db: aiosqlite.Connection | None = None
+# Власне з'єднання фонової задачі (розсилка): її записи не потрапляють у чужі
+# транзакції на спільному з'єднанні (BEGIN у commit_draw тощо). ContextVar —
+# бо asyncio-задача отримує власну копію контексту: решта коду його не бачить.
+_task_db: ContextVar[aiosqlite.Connection | None] = ContextVar("santa_task_db", default=None)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -58,6 +63,13 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if column not in report_columns:
             await conn.execute(ddl)
             log.info("Міграція: додано reports.%s", column)
+    cur = await conn.execute("PRAGMA table_info(teams)")
+    if "delivery" not in {row["name"] for row in await cur.fetchall()}:
+        await conn.execute(
+            "ALTER TABLE teams ADD COLUMN delivery TEXT NOT NULL DEFAULT 'post' "
+            "CHECK (delivery IN ('post', 'hand'))"
+        )
+        log.info("Міграція: додано teams.delivery")
     cur = await conn.execute("PRAGMA table_info(games)")
     game_columns = {row["name"] for row in await cur.fetchall()}
     for column, ddl in (
@@ -68,6 +80,10 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if column not in game_columns:
             await conn.execute(ddl)
             log.info("Міграція: додано games.%s", column)
+    cur = await conn.execute("PRAGMA table_info(forms)")
+    if "show_username" not in {row["name"] for row in await cur.fetchall()}:
+        await conn.execute("ALTER TABLE forms ADD COLUMN show_username INTEGER")
+        log.info("Міграція: додано forms.show_username")
     # нові статуси в CHECK: SQLite не вміє ALTER CHECK — перебудовуємо таблицю
     cur = await conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'"
@@ -88,9 +104,23 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
 
 
 def db() -> aiosqlite.Connection:
+    own = _task_db.get()
+    if own is not None:
+        return own
     if _db is None:
         raise RuntimeError("База даних не ініціалізована")
     return _db
+
+
+async def use_task_connection(db_path: str) -> aiosqlite.Connection:
+    """Окреме з'єднання для поточної asyncio-задачі: усі repo-запити з неї йдуть
+    сюди. Схему й міграції вже зробив connect(). Закрити — викликачу."""
+    conn = await aiosqlite.connect(db_path)
+    conn.row_factory = aiosqlite.Row
+    await conn.execute("PRAGMA foreign_keys=ON")
+    await conn.execute("PRAGMA busy_timeout=5000")
+    _task_db.set(conn)
+    return conn
 
 
 async def close() -> None:

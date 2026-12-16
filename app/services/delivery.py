@@ -15,6 +15,7 @@ async def deliver_pairs(bot: Bot, game_id: int, team_name: str) -> tuple[int, in
     """Надсилає недоставлені пари. Повертає (доставлено_всього, всього, хто_не_отримав)."""
     pending = await repo.undelivered_pairs(game_id)
     failed: list[str] = []
+    delivery = await repo.game_delivery(game_id)
 
     for pair in pending:
         giver_id = pair["giver_id"]
@@ -24,9 +25,11 @@ async def deliver_pairs(bot: Bot, game_id: int, team_name: str) -> tuple[int, in
             failed.append(await _label(game_id, giver_id))
             continue
         try:
-            await bot.send_message(
-                giver_id, texts.receiver_message(team_name, dict(receiver_form))
-            )
+            receiver = await repo.get_user(pair["receiver_id"])
+            await bot.send_message(giver_id, texts.receiver_message(
+                team_name, dict(receiver_form), delivery,
+                receiver["username"] if receiver else None,
+            ))
             await repo.mark_delivered(game_id, giver_id)
         except Exception as e:
             log.warning("Не доставлено гравцю %s (гра %s): %s", giver_id, game_id, e)

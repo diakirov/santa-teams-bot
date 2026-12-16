@@ -3,7 +3,7 @@
 Тон і частина формулювань — з v1, яка відіграла живу гру в грудні 2025.
 """
 
-from aiogram.utils.formatting import Code, Text
+from aiogram.utils.formatting import Code, Text, TextLink
 
 from app.services import validators
 
@@ -21,8 +21,9 @@ START = (
 _HELP_BASE = (
     "Як працює гра 🎄\n\n"
     "1. Хтось створює команду й ділиться посиланням-запрошенням.\n"
-    "2. Учасники приєднуються і заповнюють анкету (ПІБ, телефон, адреса Нової пошти, "
-    "алергії, побажання).\n"
+    "2. Учасники приєднуються і заповнюють анкету: ім'я, алергії, побажання, чи "
+    "показувати свій юзернейм, а якщо подарунки їдуть поштою — ще телефон і адреса "
+    "Нової пошти.\n"
     "3. Той, хто створив команду, запускає жеребкування — і кожному приходить анкета "
     "людини, якій він таємно дарує подарунок.\n\n"
     "Команди:\n"
@@ -43,6 +44,7 @@ _HELP_ADMIN = (
     "\nТи адміністратор 🛠\n"
     "/admin — панель: статистика, скарги, заявки на ролі, ліміти, вимикач реєстрації\n"
     "/health — стан бота: аптайм, розмір бази, недоставлені пари\n"
+    "/broadcast — оголошення всім користувачам: зараз або на дату й час\n"
     "/ban @user <причина> — заблокувати доступ до бота (причина обовʼязкова, від 10 символів)\n"
     "/unban @user — зняти блокування\n"
     "/forget @user — видалити анкети й архівні копії людини на її запит (з квитанцією)\n"
@@ -71,6 +73,14 @@ def help_text(role: str, retention: int, limits: tuple[int, int] | None = None) 
         "видалимо точково. Питання чи щось не працює — туди ж."
     )
     return text
+
+def with_donate(help_body: str, donate_url: str) -> Text:
+    """Довідка + «☕ Підтримати сервер: банка», де «банка» — посилання.
+    Розмітка сутностями, а не parse_mode: решта тексту лишається простим текстом."""
+    if not donate_url:
+        return Text(help_body)
+    return Text(help_body, "\n\n☕ Підтримати сервер: ", TextLink("банка", url=donate_url))
+
 
 def person_ref(user_id: int, username: str | None) -> str:
     """@username — клікабельний; без нього просто id (НЕ «@id»: такий лінк
@@ -161,6 +171,10 @@ CREATE_ASK_TYPE = (
     "1️⃣ Одноразова — на одну гру: після завершення команда назавжди архівується, "
     "повторно використати її не можна буде."
 )
+CREATE_ASK_DELIVERY = (
+    "Як Санта передасть подарунок? 🎅\n\n"
+    "Якщо поштою — в анкеті учасники вкажуть телефон і адресу Нової пошти."
+)
 CREATE_TEMP_CONFIRM = (
     "Точно одноразова? ☝️\n\n"
     "Після завершення гри цю команду не можна буде обрати ще раз — "
@@ -186,6 +200,14 @@ FORM_START = (
     "Напиши, будь ласка, своє повне ПІБ одним повідомленням — "
     "так, як оформлюєш отримання на Новій пошті."
 )
+FORM_START_HAND = (
+    "Заповнимо анкету 📝\n\n"
+    "Як тебе звати? Напиши так, щоб Санта точно впізнав, для кого готує подарунок 🎁"
+)
+
+
+def form_start(delivery: str) -> str:
+    return FORM_START_HAND if delivery == "hand" else FORM_START
 FORM_ASK_PHONE = (
     "Дякую! 🙌\n\n"
     "Тепер, будь ласка, надішли український номер телефону, "
@@ -200,18 +222,62 @@ FORM_ASK_ADDRESS = (
     "Тепер надішли, будь ласка, дані для доставки одним повідомленням:\n"
     "область, район, місто, відділення/поштомат Нової Пошти."
 )
-FORM_ASK_ALLERGIES = (
-    "Дякую! 📍\n\n"
+_ASK_ALLERGIES_BODY = (
     "Чи є в тебе алергії? Напиши все, що важливо знати.\n"
     "Якщо немає — просто тисни «🙅 Немає»."
 )
+FORM_ASK_ALLERGIES = "Дякую! 📍\n\n" + _ASK_ALLERGIES_BODY
+FORM_ASK_ALLERGIES_HAND = "Дякую! 🙌\n\n" + _ASK_ALLERGIES_BODY
+
+
+def form_ask_allergies(delivery: str) -> str:
+    return FORM_ASK_ALLERGIES_HAND if delivery == "hand" else FORM_ASK_ALLERGIES
+
+
+FORM_MISSING_DELIVERY = (
+    "Ця команда дарує подарунки поштою 📦 В анкеті бракує телефону й адреси — "
+    "додамо їх, решта лишається як є.\n"
+    "І глянь на ім'я: для посилки потрібне повне ПІБ, як на Новій пошті. Якщо в анкеті "
+    "лише ім'я — виправиш його на звірці кнопкою «✏️ ПІБ».\n\n"
+    "Надішли, будь ласка, український номер телефону, на який зможеш отримати посилку."
+)
+FORM_MISSING_ADDRESS = (
+    "Ця команда дарує подарунки поштою 📦 В анкеті бракує адреси.\n\n"
+    "Надішли, будь ласка, дані для доставки одним повідомленням:\n"
+    "область, район, місто, відділення/поштомат Нової Пошти."
+)
 FORM_ASK_WISHES = (
-    "І останнє 🙂\n\n"
+    "Майже все 🙂\n\n"
     "Напиши, будь ласка, кілька побажань по подарунку.\n"
     "Що тобі подобається, чим цікавишся, що краще не дарувати?\n"
     "(фото/медіа я не зберігаю — якщо хочеш показати конкретний товар, кинь посилання)\n\n"
     "Якщо побажань немає — просто тисни «🙅 Немає»."
 )
+# без @ніка питання про нього не буде — тоді побажання справді останні
+FORM_ASK_WISHES_LAST = "І останнє 🙂" + FORM_ASK_WISHES.removeprefix("Майже все 🙂")
+FORM_ASK_SHOW_USERNAME = (
+    "І останнє 🙂\n\n"
+    "Показувати твій справжній юзернейм (@нік) в анкеті?\n\n"
+    "Анкету отримає той, хто даруватиме тобі подарунок. Якщо посилку оформлено "
+    "на іншу людину, за юзернеймом буде зрозуміло, що подарунок саме для тебе.\n\n"
+    "Організатор команди бачить юзернейми учасників у будь-якому разі."
+)
+FORM_ASK_SHOW_USERNAME_HAND = (
+    "І останнє 🙂\n\n"
+    "Показувати твій справжній юзернейм (@нік) в анкеті?\n\n"
+    "Анкету отримає той, хто даруватиме тобі подарунок. Якщо імені замало, "
+    "за юзернеймом буде зрозуміло, що подарунок саме для тебе.\n\n"
+    "Організатор команди бачить юзернейми учасників у будь-якому разі."
+)
+
+
+def form_ask_show_username(delivery: str) -> str:
+    """Для «особисто» без згадки про посилку: її там немає."""
+    return FORM_ASK_SHOW_USERNAME_HAND if delivery == "hand" else FORM_ASK_SHOW_USERNAME
+
+
+FORM_FIX_NAME_HAND = "Окей, надішли нове ім'я одним повідомленням 👤"
+FORM_USE_BUTTONS = "Тут відповідь лише кнопкою 👇"
 FORM_TEXT_ONLY = (
     "Надішли, будь ласка, текстом 🙂\n"
     "Фото і файли я не зберігаю — якщо хочеш показати товар, кинь посилання."
@@ -238,18 +304,45 @@ FORM_FIX_PROMPTS = {
                "область, район, місто, відділення/поштомат Нової Пошти 📍",
     "allergies": "Окей, напиши про алергії (якщо немає — тисни «🙅 Немає») ⚠️",
     "wishes": "Окей, напиши нові побажання по подарунку 🎄",
+    "show_username": "Окей, показувати твій юзернейм тому, хто тобі даруватиме? 👁",
 }
 
 
-def form_summary(data: dict) -> str:
+def _username_choice(form: dict) -> str:
+    """Рядок про вибір щодо @ніка; порожньо, якщо людину ще не питали."""
+    choice = form.get("show_username")
+    if choice is None:
+        return ""
+    return "\n👁 Юзернейм дарувальнику: " + ("показати" if choice else "не показувати")
+
+
+def _delivery_lines(form: dict, delivery: str, short: bool = False) -> str:
+    """Телефон і адреса — лише для команд «поштою»; чого бракує, позначаємо «—»."""
+    if delivery == "hand":
+        return ""
+    phone = validators.format_phone(form.get("phone") or "") or "—"
+    address = form.get("address") or "—"
+    if short:
+        return f"📞 {phone}\n📍 {address}\n"
+    return f"📞 Номер телефону: {phone}\n📍 Дані для отримання: {address}\n"
+
+
+def _name_label(delivery: str) -> str:
+    return "👤 Ім'я:" if delivery == "hand" else "👤 ПІБ:"
+
+
+def form_summary(data: dict, delivery: str = "post", has_username: bool = True) -> str:
+    username_line = _username_choice(data) if has_username else (
+        "\n👁 Юзернейм: у тебе його немає, тому в анкету для дарувальника він не потрапить"
+    )
     return (
         "Дякую за знайомство! 💜\n\n"
         "Перевір, будь ласка, чи все вірно:\n\n"
-        f"👤 Отримувач: {data['full_name']}\n"
-        f"📞 Номер телефону: {validators.format_phone(data['phone'])}\n"
-        f"📍 Дані для отримання: {data['address']}\n"
+        f"{_name_label(delivery)} {data['full_name']}\n"
+        f"{_delivery_lines(data, delivery)}"
         f"⚠️ Алергії: {data['allergies']}\n"
-        f"🎄 Побажання: {data['wishes']}\n\n"
+        f"🎄 Побажання: {data['wishes']}"
+        f"{username_line}\n\n"
         "Підтверджуєш? Після підтвердження я приберу з чату чернетки "
         "заповнення — лишиться тільки збережена анкета 🧹"
     )
@@ -261,10 +354,20 @@ FORM_SAVED = (
     "якому ти даруватимеш подарунок 💌"
 )
 FORM_RESTART = "Окей, давай спочатку 🙂\n\nНапиши, будь ласка, своє повне ПІБ одним повідомленням."
+FORM_RESTART_HAND = (
+    "Окей, давай спочатку 🙂\n\n"
+    "Як тебе звати? Напиши так, щоб Санта точно впізнав, для кого готує подарунок 🎁"
+)
+
+
+def form_restart(delivery: str) -> str:
+    return FORM_RESTART_HAND if delivery == "hand" else FORM_RESTART
 FORM_PAUSED = (
     "Схоже, це команда, а ми саме заповнюємо анкету 🙂\n"
     "Продовжимо чи скасувати?"
 )
+# alert: стара кнопка паузи, а людина вже в іншій дії (Telegram ріже alert на 200 символах)
+FORM_PAUSE_BUTTON_STALE = "Ця кнопка вже не актуальна — продовжуй з того місця, де ти зараз 🙂"
 FORM_LOCKED_AFTER_DRAW = (
     "Жеребкування вже відбулося, тому анкету змінити не можна — "
     "твій Санта вже отримав її поточну версію 🎅"
@@ -275,26 +378,37 @@ NO_ACTIVE_FORM_GAME = (
 )
 
 
-def form_reuse_offer(form: dict) -> str:
+def form_reuse_offer(form: dict, delivery: str = "post") -> str:
     return (
         "О, в мене є твоя минула анкета 😉 Все ще актуально?\n\n"
         f"👤 {form['full_name']}\n"
-        f"📞 {validators.format_phone(form['phone'])}\n"
-        f"📍 {form['address']}\n"
+        f"{_delivery_lines(form, delivery, short=True)}"
         f"⚠️ Алергії: {form['allergies']}\n"
         f"🎄 Побажання: {form['wishes']}"
+        f"{_username_choice(form)}"
     )
 
 
-def mydata(form: dict) -> str:
-    return (
+def form_missing_delivery(form: dict, delivery: str) -> bool:
+    """Команда дарує поштою, а в анкеті немає телефону чи адреси."""
+    return delivery == "post" and not (form.get("phone") and form.get("address"))
+
+
+def mydata(form: dict, delivery: str = "post") -> str:
+    text = (
         "Ось твоя поточна анкета 🎅\n\n"
-        f"👤 Отримувач: {form['full_name']}\n"
-        f"📞 Номер телефону: {validators.format_phone(form['phone'])}\n"
-        f"📍 Дані для отримання: {form['address']}\n"
+        f"{_name_label(delivery)} {form['full_name']}\n"
+        f"{_delivery_lines(form, delivery)}"
         f"⚠️ Алергії: {form['allergies']}\n"
         f"🎄 Побажання: {form['wishes']}"
+        f"{_username_choice(form)}"
     )
+    if form_missing_delivery(form, delivery):
+        text += (
+            "\n\n❗ Команда дарує подарунки поштою, а в анкеті бракує телефону чи адреси. "
+            "Без них у жеребкування не потрапиш — тисни «✏️ Змінити анкету»."
+        )
+    return text
 
 
 NO_FORM_YET = (
@@ -304,17 +418,31 @@ NO_FORM_YET = (
 
 # ------------------------------------------------------------------ отримувач
 
-def receiver_message(team_name: str, form: dict) -> str:
+def receiver_message(
+    team_name: str, form: dict, delivery: str = "post", username: str | None = None,
+) -> str:
+    """username — нинішній @нік отримувача; покажемо, лише якщо він це дозволив."""
+    nick = f"💬 Юзернейм: @{username}\n" if username and form.get("show_username") else ""
+    if delivery == "hand":
+        who = f"👤 Ім'я: {form['full_name']}\n{nick}"
+        how = "\n🤝 Подарунок вручаєте особисто.\n"
+    else:
+        who = (
+            f"👤 ПІБ: {form['full_name']}\n"
+            f"{nick}"
+            f"📞 Телефон: {validators.format_phone(form['phone'])}\n"
+            f"📍 Дані для отримання: {form['address']}\n"
+        )
+        how = ""
     text = (
         f"🎁 Твій отримувач у грі «Таємний Санта» — команда «{team_name}»!\n\n"
-        f"👤 ПІБ: {form['full_name']}\n"
-        f"📞 Телефон: {validators.format_phone(form['phone'])}\n"
-        f"📍 Дані для отримання: {form['address']}\n"
+        f"{who}"
         f"⚠️ Алергії: {form['allergies']}\n"
-        f"🎄 Побажання: {form['wishes']}\n\n"
+        f"🎄 Побажання: {form['wishes']}\n{how}\n"
         "Будь ласка, нікому не показуй це повідомлення 😉"
     )
-    if validators.has_url(form["wishes"]) or validators.has_url(form["address"]):
+    address = form["address"] if delivery != "hand" else ""
+    if validators.has_url(form["wishes"]) or validators.has_url(address):
         text += "\n\n⚠️ В анкеті є посилання від учасника — відкривай уважно."
     return text
 
@@ -340,6 +468,7 @@ def team_card(
     game_status: str | None,
     forms_done: int,
     is_temporary: bool,
+    delivery: str = "post",
 ) -> str:
     status_line = {
         "registration": f"реєстрація відкрита · анкет {forms_done}/{members}",
@@ -347,7 +476,68 @@ def team_card(
         None: "активної гри немає",
     }.get(game_status, game_status or "—")
     kind = " (одноразова)" if is_temporary else ""
-    return f"Команда «{team_name}»{kind} · учасників: {members}\nГра: {status_line}"
+    how = "🤝 особисто" if delivery == "hand" else "📦 поштою"
+    return (
+        f"Команда «{team_name}»{kind} · учасників: {members}\n"
+        f"Гра: {status_line}\nПодарунки: {how}"
+    )
+
+
+DELIVERY_SWITCH_POST_CONFIRM = (
+    "Перемкнути команду на доставку поштою? 📦\n\n"
+    "Анкет без телефону й адреси: {n}. Я попрошу цих людей їх доповнити, а доки не "
+    "доповнять — у жеребкування вони не потраплять."
+)
+DELIVERY_SWITCHED_HAND = "Готово: подарунки вручаєте особисто 🤝 Телефон і адресу в анкетах більше не питаю."
+DELIVERY_SWITCHED_POST = "Готово: подарунки їдуть поштою 📦 Анкети тепер з телефоном і адресою."
+DELIVERY_LOCKED = "Після жеребкування спосіб вручення змінити не можна."
+
+
+def delivery_now_post_notice(team_name: str) -> str:
+    return (
+        f"Команда «{team_name}» тепер дарує подарунки поштою 📦\n"
+        "До твоєї анкети треба додати телефон і адресу Нової пошти — "
+        "без них не потрапиш у жеребкування. А ще перевір ім'я: для посилки "
+        "потрібне повне ПІБ."
+    )
+
+
+def members_list(
+    game_status: str | None,
+    ready: list[str],
+    no_form: list[str],
+    not_in_game: list[str],
+    blocked: list[str],
+) -> str:
+    """Склад команди: хто справді в грі — окремо від тих, хто лише в команді."""
+    if game_status == "registration":
+        groups = [
+            ("✅ З анкетою", ready),
+            ("⏳ Ще без анкети", no_form),
+            ("💤 Не в цій грі", not_in_game),
+        ]
+    elif game_status == "drawn":
+        # після жеребкування анкету вже не заповнити — без неї людина поза грою
+        groups = [("🎁 У грі", ready), ("💤 Не в цій грі", no_form + not_in_game)]
+    else:
+        groups = [("👥 У команді", ready + no_form + not_in_game)]
+    groups.append(("🚫 Заблоковані", blocked))
+    return "\n\n".join(
+        f"{title} ({len(people)}):\n" + "\n".join(f"• {p}" for p in people)
+        for title, people in groups if people
+    )
+
+
+def pairs_list(lines: list[str], limit: int = 3800) -> list[str]:
+    """Пари, розбиті на повідомлення: у Telegram стеля 4096 символів, а велика
+    команда з іменами й ніками її перевищує."""
+    parts = ["Пари 🎁\n"]
+    for line in lines:
+        if len(parts[-1]) + len(line) + 1 > limit:
+            parts.append(line)
+        else:
+            parts[-1] += "\n" + line
+    return parts
 
 
 def invite_text(team_name: str, link: str, code: str) -> Text:
@@ -369,14 +559,76 @@ LEAVE_DRAWN = (
 DRAW_NOT_ENOUGH = "Для жеребкування потрібно щонайменше 2 учасники із заповненими анкетами 😕"
 
 
-def draw_confirm(total: int, without_form: list[str]) -> str:
+def _names(labels: list[str]) -> str:
+    return "\n".join(f"• {n}" for n in labels)
+
+
+DRAW_OWN_MISSING = (
+    "⚠️ У тебе немає анкети — тож ти НЕ потрапиш у жеребкування, "
+    "і подарунка тобі ніхто не готуватиме.\n"
+    "Хочеш грати разом з усіма — спершу заповни анкету 👇"
+)
+DRAW_OWN_INCOMPLETE = (
+    "⚠️ Твоя анкета неповна (бракує телефону чи адреси) — тож ти НЕ потрапиш "
+    "у жеребкування, і подарунка тобі ніхто не готуватиме.\n"
+    "Хочеш грати разом з усіма — спершу доповни анкету 👇"
+)
+
+
+def draw_confirm(
+    total: int, without_form: list[str], incomplete: list[str] = (), own: str | None = None,
+) -> str:
+    """own — стан анкети самого організатора: None (все гаразд або не грає),
+    'missing' чи 'incomplete'. Про нього — окремо й на «ти», а не в списку «вони»."""
+    if not without_form and not incomplete and not own:
+        return f"Всі анкети на місці 👌 Провести жеребкування для {total} учасників?"
+    parts = []
+    if own:
+        parts.append(DRAW_OWN_MISSING if own == "missing" else DRAW_OWN_INCOMPLETE)
     if without_form:
-        names = "\n".join(f"• {n}" for n in without_form)
-        return (
-            f"Без анкети зараз {len(without_form)} учасн.:\n{names}\n\n"
-            f"Вони НЕ потраплять у жеребкування. Провести гру для {total} учасників із анкетами?"
+        parts.append(f"Без анкети зараз {len(without_form)} учасн.:\n{_names(without_form)}")
+    if incomplete:
+        parts.append(
+            f"Анкета неповна (бракує телефону чи адреси) — {len(incomplete)} учасн.:\n"
+            f"{_names(incomplete)}"
         )
-    return f"Всі анкети на місці 👌 Провести жеребкування для {total} учасників?"
+    others = "Вони НЕ потраплять у жеребкування. " if without_form or incomplete else ""
+    return (
+        "\n\n".join(parts)
+        + f"\n\n{others}Провести гру для {total} учасників із повними анкетами?"
+    )
+
+
+def noform_list(without_form: list[str], incomplete: list[str]) -> str:
+    """«📋 Хто без анкети» для організатора: дві окремі групи."""
+    parts = []
+    if without_form:
+        parts.append(f"Без анкети ({len(without_form)}):\n{_names(without_form)}")
+    if incomplete:
+        parts.append(
+            f"Анкета неповна — бракує телефону чи адреси ({len(incomplete)}):\n"
+            f"{_names(incomplete)}"
+        )
+    return "\n\n".join(parts)
+
+
+def remind_incomplete_text(team_name: str) -> str:
+    """Нагадування тим, у кого анкета є, але без телефону чи адреси."""
+    return (
+        "Нагадування від організатора 🔔\n"
+        f"Команда «{team_name}» дарує подарунки поштою, а в твоїй анкеті бракує "
+        "телефону чи адреси Нової пошти — без них не потрапиш у жеребкування!\n"
+        "Тисни «✏️ Змінити анкету», щоб доповнити: питатиму лише те, чого бракує."
+    )
+
+
+def remind_sent(none_sent: int, none_total: int, inc_sent: int, inc_total: int) -> str:
+    lines = ["Нагадування надіслано ✅"]
+    if none_total:
+        lines.append(f"Без анкети: {none_sent}/{none_total}")
+    if inc_total:
+        lines.append(f"Неповні анкети: {inc_sent}/{inc_total}")
+    return "\n".join(lines)
 
 
 def draw_done(delivered: int, total: int, failed_names: list[str]) -> str:
@@ -504,10 +756,11 @@ def archive_header(team_name: str, count: int, days_left: int, deadline: str) ->
 
 
 def archive_form(form: dict) -> str:
+    # у командах «особисто» телефону й адреси немає — рядки не показуємо
+    delivery = "post" if (form["phone"] or form["address"]) else "hand"
     return (
         f"👤 {form['full_name']}\n"
-        f"📞 {validators.format_phone(form['phone'])}\n"
-        f"📍 {form['address']}\n"
+        f"{_delivery_lines(dict(form), delivery, short=True)}"
         f"⚠️ Алергії: {form['allergies']}\n"
         f"🎄 Побажання: {form['wishes']}"
     )
@@ -521,7 +774,6 @@ def staleness_warning(days: int) -> str:
 
 
 NEW_GAME_STARTED = "Нову гру створено! Реєстрація відкрита, учасники можуть заповнювати анкети 🎄"
-REMIND_SENT = "Нагадування надіслано ✅"
 REMIND_NOBODY = "Всі анкети вже заповнені, нагадувати нікому 👌"
 REMIND_TEXT = (
     "Нагадування від організатора 🔔\n"
@@ -551,3 +803,93 @@ ROLE_REQUEST_SENT = (
 ROLE_REQUEST_DUP = "Твоя заявка вже на розгляді, зачекай трохи 🙂"
 ROLE_APPROVED = "Вітаю! Тобі надано роль керівника 👑 Тепер у тебе підвищені ліміти команд і учасників."
 ROLE_DECLINED = "На жаль, заявку на роль керівника відхилено."
+
+
+# ------------------------------------------------------------------ розсилка оголошень (адмін)
+
+BROADCAST_FORM_BUSY = (
+    "Спершу заверши анкету: збережи її або скасуй (/cancel) — тоді відкрию розсилку 🙂"
+)
+BROADCAST_ASK_TEXT = (
+    "📣 Розсилка оголошення всім користувачам бота.\n\n"
+    "Надішли текст одним повідомленням. Форматування (жирний, посилання) збережу "
+    "так, як ти його набереш. Лише текст, без фото й файлів.\n"
+    "/cancel — передумав."
+)
+BROADCAST_TEXT_ONLY = "Потрібен саме текст, без фото й файлів 🙂 Надішли його ще раз або /cancel."
+BROADCAST_PREVIEW_HEADER = "Ось так це побачать люди 👇"
+BROADCAST_ASK_WHEN = (
+    "Напиши дату й час старту за Києвом, наприклад:\n"
+    "17.12 10:00\n"
+    "або з роком: 17.12.2026 10:00\n\n"
+    "/cancel — передумав."
+)
+BROADCAST_BAD_WHEN = (
+    "Не розібрав дату 🤔 Формат: ДД.ММ ГГ:ХХ, наприклад 17.12 10:00 (час київський)."
+)
+BROADCAST_PAST_WHEN = "Цей час уже минув 🙂 Вкажи момент у майбутньому або обери «Зараз»."
+BROADCAST_EXPIRED = "Ця чернетка вже неактуальна. Почни заново: /broadcast"
+BROADCAST_CANCEL_ASK = "Скасувати розсилку #{id}?"
+BROADCAST_STOP_ASK = (
+    "Зупинити розсилку #{id}? Вона вже йде: хто отримав — той отримав, "
+    "решті не надішлю. Продовжити потім не вийде."
+)
+BROADCAST_CANCELLED = "Розсилку #{id} скасовано ✅"
+BROADCAST_STOPPED = "Розсилку #{id} зупинено ✅"
+BROADCAST_NOT_ACTIVE = "Ця розсилка вже не активна"
+BROADCAST_NONE = "Розсилок ще не було."
+
+_BROADCAST_STATUS = {
+    "scheduled": "🗓 заплановано",
+    "running": "🚀 іде",
+    "done": "✅ завершено",
+    "cancelled": "✖️ скасовано",
+}
+
+
+def broadcast_preview_info(audience: int) -> str:
+    return (
+        f"Отримувачів: {audience} — усі користувачі бота, крім забанених "
+        "(точний список фіксується в момент старту).\n\nКоли надіслати?"
+    )
+
+
+def broadcast_confirm(audience: int, when: str | None) -> str:
+    start = f"{when} за Києвом" if when else "одразу після підтвердження"
+    return (
+        "Перевір перед стартом:\n\n"
+        f"Отримувачів зараз: {audience}\n"
+        f"Старт: {start}\n\n"
+        "Запланованою розсилку можна скасувати до старту, а ту, що вже йде, — зупинити."
+    )
+
+
+def broadcast_card(
+    bid: int, status: str, start: str, finished: str | None,
+    counts: dict[str, int], audience: int, snippet: str,
+) -> str:
+    lines = [f"📣 Розсилка #{bid} — {_BROADCAST_STATUS.get(status, status)}"]
+    if status == "scheduled":
+        lines.append(f"Старт: {start} (Київ)")
+        lines.append(f"Отримувачів зараз: {audience}")
+    else:
+        lines.append(f"Старт: {start} (Київ)" + (f", кінець: {finished}" if finished else ""))
+        if counts["total"]:
+            lines.append(
+                f"Надіслано: {counts['sent']} з {counts['total']}"
+                + (f", у черзі: {counts['pending']}" if counts["pending"] else "")
+            )
+            lines.append(
+                f"Заблокували бота: {counts['blocked']}, інші помилки: {counts['failed']}"
+            )
+    lines.append(f"\n«{snippet}»")
+    return "\n".join(lines)
+
+
+def broadcast_finished(bid: int, counts: dict[str, int]) -> str:
+    return (
+        f"📣 Розсилка #{bid} завершена.\n\n"
+        f"Надіслано: {counts['sent']} з {counts['total']}\n"
+        f"Заблокували бота або видалили акаунт: {counts['blocked']}\n"
+        f"Не доставлено з інших причин: {counts['failed']}"
+    )
