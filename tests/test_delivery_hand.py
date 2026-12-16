@@ -296,7 +296,7 @@ def test_switch_to_hand_midform_skips_phone_and_address(tmp_path):
             await d.press(OWNER, "Офіс")
             await _open_more_and_press(d, "Дарувати особисто", "dhand")
             await d.send(BOB, "0502223344")  # відповідь на старе питання
-            assert d.last_text(BOB) == texts.FORM_ASK_ALLERGIES_HAND
+            assert d.last_text(BOB) == texts.FORM_SWITCHED_TO_HAND
             await d.press(BOB, "Немає")
             await d.send(BOB, "Чай")
             if "Показувати твій справжній юзернейм" in d.last_text(BOB):
@@ -437,6 +437,37 @@ def test_team_wizard_does_not_replace_unsaved_form(tmp_path):
             assert answers[-1].get("text") == texts.FORM_BUSY
             await d.send(OWNER, "0501112233")
             assert d.last_text(OWNER) == texts.FORM_ASK_ADDRESS  # анкета йде далі
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())
+
+
+def test_switch_to_hand_accepts_any_answer_on_phone_and_address(tmp_path):
+    """Після перемикання на «особисто» відповідь на питання про телефон чи адресу
+    може бути будь-якою («ок») — людина не застрягає на перевірці номера."""
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Поштою")
+            for uid, answers_before in ((BOB, ("Боб Тестовий",)),
+                                        (CAT, ("Кіт Тестовий", "0501112233"))):
+                await d.send(uid, "📝 Моя анкета")
+                for a in answers_before:
+                    await d.send(uid, a)
+            assert d.last_text(BOB) == texts.FORM_ASK_PHONE
+            assert d.last_text(CAT) == texts.FORM_ASK_ADDRESS
+            await d.send(OWNER, "🎄 Мої команди")
+            await d.press(OWNER, "Офіс")
+            await _open_more_and_press(d, "Дарувати особисто", "dhand")
+            for uid in (BOB, CAT):
+                await d.send(uid, "ок")
+                assert d.last_text(uid) == texts.FORM_SWITCHED_TO_HAND
+                await d.press(uid, "Немає")
+                await d.send(uid, "Чай")
+                await _save(d, uid)
+                form = await repo.get_form(1, uid)
+                assert form["phone"] == "" and form["address"] == ""
         finally:
             await core.close()
 

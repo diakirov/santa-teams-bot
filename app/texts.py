@@ -228,6 +228,10 @@ _ASK_ALLERGIES_BODY = (
 )
 FORM_ASK_ALLERGIES = "Дякую! 📍\n\n" + _ASK_ALLERGIES_BODY
 FORM_ASK_ALLERGIES_HAND = "Дякую! 🙌\n\n" + _ASK_ALLERGIES_BODY
+FORM_SWITCHED_TO_HAND = (
+    "Команду щойно перемкнули на «особисто» 🤝 Телефон і адреса вже не потрібні.\n\n"
+    + _ASK_ALLERGIES_BODY
+)
 
 
 def form_ask_allergies(delivery: str) -> str:

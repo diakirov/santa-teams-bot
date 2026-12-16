@@ -459,9 +459,6 @@ async def _advance(message: Message, state: FSMContext, next_state, question: st
         await state.set_state(FormFill.confirm)
         await _show_summary(message, state)
     else:
-        if next_state in (FormFill.phone, FormFill.address) and await _delivery(state) == "hand":
-            # команду щойно перемкнули на «особисто» — телефон і адреса вже не потрібні
-            next_state, question = FormFill.allergies, texts.FORM_ASK_ALLERGIES_HAND
         await state.set_state(next_state)
         sent = await message.answer(question, reply_markup=_quick_kb(next_state.state))
         await _push_trash(state, sent.message_id)
@@ -504,8 +501,32 @@ async def step_full_name(message: Message, state: FSMContext) -> None:
         await _advance(message, state, FormFill.phone, texts.FORM_ASK_PHONE)
 
 
+async def _skip_delivery_step(message: Message, state: FSMContext) -> bool:
+    """Людина на кроці телефону чи адреси, а команду тим часом перемкнули на
+    «особисто». Її відповідь на старе питання вже не потрібна (і може не пройти
+    перевірку номера — тоді людина застрягла б): кажемо про перемикання й ідемо
+    далі. True — крок оброблено тут."""
+    if await _delivery(state) != "hand":
+        return False
+    await _push_trash(state, message.message_id)
+    data = await state.update_data(phone="", address="")
+    if data.get("fix") or data.get("fill_missing"):  # прийшли зі звірки — туди й назад
+        await state.update_data(fix=False, fill_missing=False)
+        await state.set_state(FormFill.confirm)
+        await _show_summary(message, state)
+        return True
+    await state.set_state(FormFill.allergies)
+    sent = await message.answer(
+        texts.FORM_SWITCHED_TO_HAND, reply_markup=_quick_kb(FormFill.allergies.state)
+    )
+    await _push_trash(state, sent.message_id)
+    return True
+
+
 @router.message(FormFill.phone, F.text)
 async def step_phone(message: Message, state: FSMContext) -> None:
+    if await _skip_delivery_step(message, state):
+        return
     await _push_trash(state, message.message_id)
     ok, phone = validators.normalize_phone(message.text or "")
     if not ok:
@@ -518,6 +539,8 @@ async def step_phone(message: Message, state: FSMContext) -> None:
 
 @router.message(FormFill.address, F.text)
 async def step_address(message: Message, state: FSMContext) -> None:
+    if await _skip_delivery_step(message, state):
+        return
     value = await _step_input(message, state, validators.MAX_ADDRESS)
     if value is None:
         return
