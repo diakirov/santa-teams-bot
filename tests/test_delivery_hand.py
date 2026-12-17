@@ -513,3 +513,65 @@ def test_member_presses_save_after_switch_to_post(tmp_path):
             await core.close()
 
     asyncio.run(scenario())
+
+
+def test_fix_buttons_work_while_completing_phone_and_address(tmp_path):
+    """Як було в бою: команду перемкнули на «поштою», поки людина на кроці
+    алергій; звірка показує «—» замість телефону й адреси; «Все вірно» → бот
+    просить телефон, а людина тисне «✏️ Адреса» / «✏️ Телефон» на звірці."""
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Особисто")
+            await d.send(BOB, "📝 Моя анкета")
+            await d.send(BOB, "Боб Тестовий")
+            assert d.last_text(BOB) == texts.FORM_ASK_ALLERGIES_HAND
+            await d.send(OWNER, "🎄 Мої команди")
+            await d.press(OWNER, "Офіс")
+            await _open_more_and_press(d, "Дарувати поштою", "dpost")
+            if "Перемкнути команду на доставку поштою" in d.last_text(OWNER):
+                await d.press(OWNER, "Так")
+            await d.press(BOB, "Немає")
+            await d.send(BOB, "Чай")
+            await d.press(BOB, "Ні, не показувати")
+            summary = d.last_text(BOB)
+            assert "📞 Номер телефону: —" in summary and "📍 Дані для отримання: —" in summary
+            await d.press(BOB, "Все вірно")
+            assert d.last_text(BOB) == texts.FORM_MISSING_DELIVERY
+
+            await d.press(BOB, "✏️ Адреса")  # кнопка звірки вище
+            assert d.last_text(BOB) == texts.FORM_FIX_PROMPTS["address"]
+            await d.send(BOB, "Київ, відділення 1")
+            assert d.last_text(BOB) == texts.FORM_ASK_PHONE  # телефону досі бракує
+            await d.press(BOB, "✏️ Телефон")
+            assert d.last_text(BOB) == texts.FORM_FIX_PROMPTS["phone"]
+            await d.send(BOB, "0502223344")
+            assert "Перевір, будь ласка" in d.last_text(BOB)
+            await d.press(BOB, "Все вірно")
+            form = await repo.get_form(1, BOB)
+            assert form["phone"] == "380502223344" and form["address"] == "Київ, відділення 1"
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())
+
+
+def test_stale_form_button_mid_form_says_continue(tmp_path):
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Поштою")
+            await d.send(BOB, "📝 Моя анкета")
+            await d.send(BOB, "Боб Тестовий")  # бот чекає телефон, звірки ще не було
+            await d.press_raw(BOB, "f:save")
+            answers = [p for n, p in d.session.calls if n == "AnswerCallbackQuery"]
+            assert answers[-1].get("text") == texts.FORM_PAUSE_BUTTON_STALE
+            await d.press_raw(BOB, "f:fix_wishes")  # правка поля до звірки — не стрибаємо
+            answers = [p for n, p in d.session.calls if n == "AnswerCallbackQuery"]
+            assert answers[-1].get("text") == texts.FORM_PAUSE_BUTTON_STALE
+            await d.send(BOB, "0502223344")
+            assert d.last_text(BOB) == texts.FORM_ASK_ADDRESS  # анкета йде своїм ходом
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())

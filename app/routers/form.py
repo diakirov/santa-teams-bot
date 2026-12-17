@@ -73,8 +73,9 @@ async def _ask_missing_or_summary(message: Message, state: FSMContext) -> None:
         await _show_summary(message, state)
         return
     next_state, question = step
-    if data.get("fill_missing") and next_state == FormFill.address:
-        question = texts.FORM_ASK_ADDRESS  # про «бракує» вже сказали на кроці телефону
+    if data.get("fill_missing"):
+        # про «бракує» вже сказали — далі коротко, без повтору вступу
+        question = texts.FORM_ASK_ADDRESS if next_state == FormFill.address else texts.FORM_ASK_PHONE
     await state.update_data(fill_missing=True, fix=False)
     await state.set_state(next_state)
     sent = await message.answer(question)
@@ -416,12 +417,21 @@ _FIX_TARGETS = {
 }
 
 
-@router.callback_query(FormFill.confirm, kb.FormCb.filter(F.act.in_(set(_FIX_TARGETS))))
+@router.callback_query(
+    StateFilter(FormFill.confirm, FormFill.phone, FormFill.address),
+    kb.FormCb.filter(F.act.in_(set(_FIX_TARGETS))),
+)
 async def form_fix_field(cb: CallbackQuery, callback_data: kb.FormCb, state: FSMContext) -> None:
     data = await state.get_data()
     if "full_name" not in data:  # кнопки полів існують лише на підсумку, але про всяк
         await cb.answer()
         return
+    if await state.get_state() != FormFill.confirm.state and not data.get("fill_missing"):
+        # кнопки звірки посеред звичайного заповнення — не перескакуємо кроки
+        await cb.answer(texts.FORM_PAUSE_BUTTON_STALE, show_alert=True)
+        return
+    # інакше бот доповнює телефон/адресу після перемикання на «поштою», а людина
+    # тисне «✏️ Телефон» на звірці вище — природна дія, хай працює
     target_state, field = _FIX_TARGETS[callback_data.act]
     if field in ("phone", "address") and await _delivery(state) == "hand":
         await cb.answer()  # у команді «особисто» цих полів немає (застаріла кнопка)

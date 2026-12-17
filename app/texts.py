@@ -903,4 +903,3 @@ def broadcast_finished(bid: int, counts: dict[str, int]) -> str:
         f"Заблокували бота або видалили акаунт: {counts['blocked']}\n"
         f"Не доставлено з інших причин: {counts['failed']}"
     )
-FORM_BUSY = STALE_BUTTON = STALE_FORM_BUTTON = "x"
