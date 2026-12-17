@@ -4,6 +4,7 @@ import logging
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 from aiogram.utils.formatting import Text
@@ -19,6 +20,17 @@ log = logging.getLogger(__name__)
 # списки людей — без прев'ю посилань (@нік чи профіль не мають розгортатись у картку)
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 router = Router(name="teams")
+
+
+async def _send_people(cb: CallbackQuery, text: Text) -> None:
+    """Список людей з посиланнями на профілі (text_mention). Telegram перевіряє
+    кожне таке посилання сам; якщо відхилить (людина недоступна), шлемо той
+    самий список простим текстом — організатору список важливіший за посилання."""
+    try:
+        await cb.message.answer(**text.as_kwargs(), link_preview_options=NO_PREVIEW)
+    except TelegramBadRequest as e:
+        log.warning("Список людей — без посилань на профілі: %s", e)
+        await cb.message.answer(text.as_kwargs()["text"], link_preview_options=NO_PREVIEW)
 
 
 # ------------------------------------------------------------------ хелпери
@@ -239,9 +251,9 @@ async def team_members(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
             no_form.append(Text(*label, " ⚠️ анкета неповна"))
         else:
             no_form.append(Text(*label))
-    await cb.message.answer(**texts.members_list(
+    await _send_people(cb, texts.members_list(
         game["status"] if game else None, ready, no_form, not_in_game, blocked,
-    ).as_kwargs(), link_preview_options=NO_PREVIEW)
+    ))
     await cb.answer()
 
 
@@ -261,10 +273,10 @@ async def team_noform(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     def label(m):
         return texts.person_label(m["user_id"], m["username"], m["full_name"])
 
-    await cb.message.answer(**texts.noform_list(
+    await _send_people(cb, texts.noform_list(
         [label(m) for m in missing if not m["has_form"]],
         [label(m) for m in missing if m["has_form"]],
-    ).as_kwargs(), link_preview_options=NO_PREVIEW)
+    ))
     await cb.answer()
 
 

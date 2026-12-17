@@ -157,3 +157,26 @@ def test_member_without_nick_is_always_clickable(tmp_path):
             await core.close()
 
     asyncio.run(run())
+
+
+def test_people_list_falls_back_to_plain_text_if_telegram_rejects_mentions():
+    """Якщо Telegram відхилить посилання на профіль (людина недоступна),
+    організатор однаково отримує список — простим текстом."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import SendMessage
+
+    from app.routers import teams as teams_router
+
+    rejected = TelegramBadRequest(SendMessage(chat_id=1, text="x"), "Bad Request: USER_ID_INVALID")
+    answer = AsyncMock(side_effect=[rejected, None])
+    cb = SimpleNamespace(message=SimpleNamespace(answer=answer))
+    text = texts.members_list("registration", [texts.person_label(7, None, None)], [], [], [])
+    asyncio.run(teams_router._send_people(cb, text))
+    assert answer.await_count == 2
+    first, second = answer.await_args_list
+    assert first.kwargs.get("entities")  # спершу з посиланням на профіль
+    assert second.args == ("✅ З анкетою (1):\n• id7",) and "entities" not in second.kwargs
+    assert second.kwargs["link_preview_options"].is_disabled is True
