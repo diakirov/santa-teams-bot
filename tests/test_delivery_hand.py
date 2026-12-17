@@ -472,3 +472,44 @@ def test_switch_to_hand_accepts_any_answer_on_phone_and_address(tmp_path):
             await core.close()
 
     asyncio.run(scenario())
+
+
+def test_member_presses_save_after_switch_to_post(tmp_path):
+    """Учасник дійшов до звірки в команді «особисто», власник перемкнув на
+    «поштою», учасник тисне «Все вірно»: бот просить телефон і адресу (і нагадує
+    про повне ПІБ), а не зберігає неповну анкету й не мовчить."""
+    async def scenario():
+        d = await _driver(str(tmp_path / "db.sqlite"))
+        try:
+            await _create_team(d, "Особисто")
+            await d.send(BOB, "📝 Моя анкета")
+            await d.send(BOB, "Боб")
+            await d.press(BOB, "Немає")
+            await d.send(BOB, "Чай")
+            await d.press(BOB, "Ні, не показувати")
+            assert "👤 Ім'я:" in d.last_text(BOB)  # звірка «особисто»
+
+            await d.send(OWNER, "🎄 Мої команди")
+            await d.press(OWNER, "Офіс")
+            await _open_more_and_press(d, "Дарувати поштою", "dpost")
+            if "Перемкнути команду на доставку поштою" in d.last_text(OWNER):
+                await d.press(OWNER, "Так")
+            transcript_before = len(d.texts_to(BOB))
+
+            await d.press(BOB, "Все вірно")  # кнопка під старою звіркою
+            print("\n--- BOB after «Все вірно»:\n" + "\n=====\n".join(d.texts_to(BOB)[transcript_before:]))
+            assert await repo.get_form(1, BOB) is None  # неповну не зберегли
+            assert d.last_text(BOB) == texts.FORM_MISSING_DELIVERY
+            await d.send(BOB, "0502223344")
+            assert d.last_text(BOB) == texts.FORM_ASK_ADDRESS
+            await d.send(BOB, "Київ, відділення 1")
+            summary = d.last_text(BOB)
+            print("--- summary:\n" + summary)
+            assert "👤 ПІБ: Боб" in summary and "📞" in summary and "📍" in summary
+            await d.press(BOB, "Все вірно")
+            form = await repo.get_form(1, BOB)
+            assert form["phone"] == "380502223344" and form["address"] == "Київ, відділення 1"
+        finally:
+            await core.close()
+
+    asyncio.run(scenario())
