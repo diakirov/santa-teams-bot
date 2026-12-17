@@ -227,7 +227,7 @@ def form_confirm_kb(delivery: str = "post", with_username: bool = False) -> Inli
             _btn("✏️ Телефон", FormCb(act="fix_phone")),
         ],
         [
-            _btn("✏️ Адреса", FormCb(act="fix_address")),
+            _btn("✏️ Пошта", FormCb(act="fix_address")),
             _btn("✏️ Алергії", FormCb(act="fix_allergies")),
         ],
         last_fixes,

@@ -113,7 +113,7 @@ def test_switch_hand_to_post_asks_for_missing(tmp_path):
             await d.send(OWNER, "🎄 Мої команди")
             await d.press(OWNER, "Офіс")
             await _open_more_and_press(d, "Дарувати поштою", "dpost")
-            assert "Анкет без телефону й адреси: 1" in d.last_text(OWNER)
+            assert "Анкет без телефону й даних Нової пошти: 1" in d.last_text(OWNER)
             await d.press(OWNER, "Так")
             assert "📦 поштою" in d.last_text(OWNER)
             assert "анкет 0/3" in d.last_text(OWNER)  # неповна не рахується
@@ -121,7 +121,7 @@ def test_switch_hand_to_post_asks_for_missing(tmp_path):
             # Бобу прийшло прохання; доповнює лише телефон і адресу
             assert "тепер дарує подарунки поштою" in d.last_text(BOB)
             await d.press(BOB, "Змінити анкету")
-            assert "бракує телефону й адреси" in d.last_text(BOB)
+            assert "бракує телефону й даних Нової пошти" in d.last_text(BOB)
             await d.send(BOB, "0502223344")
             await d.send(BOB, "Київ, відділення 5")
             summary = d.last_text(BOB)
@@ -172,7 +172,7 @@ def test_reuse_hand_form_in_post_team_asks_phone(tmp_path):
             offer = d.last_text(BOB)
             assert "минула анкета" in offer and "📞 —" in offer
             await d.press(BOB, "Так")
-            assert "бракує телефону й адреси" in d.last_text(BOB)
+            assert "бракує телефону й даних Нової пошти" in d.last_text(BOB)
             await d.send(BOB, "0502223344")
             await d.send(BOB, "Львів, відділення 2")
             await _save(d, BOB)
@@ -200,7 +200,7 @@ def test_organizer_sees_missing_and_incomplete_apart(tmp_path):
             await d.press(OWNER, "Хто без анкети")
             listing = d.last_text(OWNER)
             assert "Без анкети (2):\n• @user100\n• @user300" in listing
-            assert "Анкета неповна — бракує телефону чи адреси (1):\n• @user200" in listing
+            assert "Анкета неповна — бракує телефону чи даних Нової пошти (1):\n• @user200" in listing
 
             await d.press(OWNER, "Учасники")
             assert "@user200 ⚠️ анкета неповна" in d.last_text(OWNER)
@@ -213,7 +213,7 @@ def test_organizer_sees_missing_and_incomplete_apart(tmp_path):
             assert d.last_text(BOB) == texts.remind_incomplete_text("Офіс")
             # у неповної — кнопка, що веде просто до відсутніх полів
             await d.press(BOB, "Змінити анкету")
-            assert "бракує телефону й адреси" in d.last_text(BOB)
+            assert "бракує телефону й даних Нової пошти" in d.last_text(BOB)
             await d.send(BOB, "/cancel")
 
             # Кіт заповнює повну анкету — жеребкування бачить обидві групи окремо
@@ -232,7 +232,7 @@ def test_organizer_sees_missing_and_incomplete_apart(tmp_path):
             await d.press(OWNER, "Жеребкування")
             confirm = d.last_text(OWNER)
             assert "Без анкети" not in confirm
-            assert "Анкета неповна (бракує телефону чи адреси) — 1 учасн.:\n• @user200" in confirm
+            assert "Анкета неповна (бракує телефону чи даних Нової пошти) — 1 учасн.:\n• @user200" in confirm
             assert "для 2 учасників із повними анкетами" in confirm
         finally:
             await core.close()
@@ -539,7 +539,7 @@ def test_fix_buttons_work_while_completing_phone_and_address(tmp_path):
             await d.press(BOB, "Все вірно")
             assert d.last_text(BOB) == texts.FORM_MISSING_DELIVERY
 
-            await d.press(BOB, "✏️ Адреса")  # кнопка звірки вище
+            await d.press(BOB, "✏️ Пошта")  # кнопка звірки вище
             assert d.last_text(BOB) == texts.FORM_FIX_PROMPTS["address"]
             await d.send(BOB, "Київ, відділення 1")
             assert d.last_text(BOB) == texts.FORM_ASK_PHONE  # телефону досі бракує
