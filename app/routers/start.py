@@ -34,8 +34,13 @@ async def start_with_code(message: Message, command: CommandObject, state: FSMCo
 
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext) -> None:
-    await state.clear()
+    paused = await state.get_state() == FormFill.paused.state
+    if not paused:
+        await state.clear()
     await message.answer(texts.START, reply_markup=kb.main_menu())
+    if paused:
+        # анкета на паузі (перше /start її й поставило) — не губимо, нагадуємо
+        await message.answer(texts.FORM_PAUSED, reply_markup=kb.form_paused_kb())
 
 
 @router.message(Command("menu"))

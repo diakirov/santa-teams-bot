@@ -347,6 +347,11 @@ async def fill_or_edit(cb: CallbackQuery, callback_data: kb.FormCb, state: FSMCo
 @router.callback_query(FormFill.confirm, kb.FormCb.filter(F.act == "reuse"))
 async def form_reuse(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
+    if not data.get("reuse_offer"):
+        # кнопка зі старої пропозиції, а людина вже на звірці — не підміняємо
+        # її чернетку минулою анкетою і не стираємо
+        await cb.answer(texts.FORM_PAUSE_BUTTON_STALE, show_alert=True)
+        return
     latest = await repo.latest_form(cb.from_user.id)
     game = await repo.get_game(data.get("game_id", 0))
     if latest is None or game is None or game["status"] != "registration":
@@ -392,6 +397,9 @@ async def form_reuse_decline(cb: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(FormFill.confirm, kb.FormCb.filter(F.act == "tweak"))
 async def form_reuse_tweak(cb: CallbackQuery, state: FSMContext) -> None:
     """Минула анкета майже ок — переносимо її в чернетку і даємо правити поля."""
+    if not (await state.get_data()).get("reuse_offer"):
+        await cb.answer(texts.FORM_PAUSE_BUTTON_STALE, show_alert=True)  # як у form_reuse
+        return
     latest = await repo.latest_form(cb.from_user.id)
     if latest is None:
         await state.clear()
@@ -423,8 +431,8 @@ _FIX_TARGETS = {
 )
 async def form_fix_field(cb: CallbackQuery, callback_data: kb.FormCb, state: FSMContext) -> None:
     data = await state.get_data()
-    if "full_name" not in data:  # кнопки полів існують лише на підсумку, але про всяк
-        await cb.answer()
+    if "full_name" not in data:  # полів ще немає (пропозиція минулої анкети) — кнопка стара
+        await cb.answer(texts.FORM_PAUSE_BUTTON_STALE, show_alert=True)
         return
     if await state.get_state() != FormFill.confirm.state and not data.get("fill_missing"):
         # кнопки звірки посеред звичайного заповнення — не перескакуємо кроки
@@ -434,7 +442,10 @@ async def form_fix_field(cb: CallbackQuery, callback_data: kb.FormCb, state: FSM
     # тисне «✏️ Телефон» на звірці вище — природна дія, хай працює
     target_state, field = _FIX_TARGETS[callback_data.act]
     if field in ("phone", "address") and await _delivery(state) == "hand":
-        await cb.answer()  # у команді «особисто» цих полів немає (застаріла кнопка)
+        # звірка ще «поштою», а команду вже перемкнули — показуємо актуальну
+        await cb.answer(texts.FORM_FIX_NO_DELIVERY_HAND, show_alert=True)
+        await state.set_state(FormFill.confirm)
+        await _show_summary(cb.message, state)
         return
     await state.update_data(fix=True, summary_msg_id=cb.message.message_id)
     await state.set_state(target_state)
@@ -641,8 +652,9 @@ async def form_save(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     required = ("game_id", "full_name", "allergies", "wishes")
     if any(k not in data for k in required):
-        await state.clear()
-        await cb.answer(texts.ERROR, show_alert=True)
+        # полів ще немає — на екрані пропозиція минулої анкети, а «Все вірно»
+        # натиснули під старою звіркою; пропозицію не стираємо
+        await cb.answer(texts.FORM_PAUSE_BUTTON_STALE, show_alert=True)
         return
     game = await repo.get_game(data["game_id"])
     if game is None or game["status"] != "registration":
