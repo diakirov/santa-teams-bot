@@ -59,12 +59,12 @@ def test_person_without_form_is_listed_separately(tmp_path):
 
 
 def test_groups_without_active_game_and_blocked():
-    assert texts.members_list(None, [], [], ["@a 👑", "@b"], ["@c"]) == (
+    assert texts.members_list(None, [], [], ["@a 👑", "@b"], ["@c"]).as_kwargs()["text"] == (
         "👥 У команді (2):\n• @a 👑\n• @b\n\n🚫 Заблоковані (1):\n• @c"
     )
 
 
 def test_skipped_player_is_not_among_those_without_form():
-    assert texts.members_list("registration", ["@a"], [], ["@b"], []) == (
+    assert texts.members_list("registration", ["@a"], [], ["@b"], []).as_kwargs()["text"] == (
         "✅ З анкетою (1):\n• @a\n\n💤 Не в цій грі (1):\n• @b"
     )

@@ -5,7 +5,8 @@ import logging
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
+from aiogram.utils.formatting import Text
 
 from app import keyboards as kb
 from app import texts
@@ -15,6 +16,8 @@ from app.services import invites, limits, validators
 from app.states import AddMember, CreateTeam, ReportReason, form_in_progress
 
 log = logging.getLogger(__name__)
+# списки людей — без прев'ю посилань (@нік чи профіль не мають розгортатись у картку)
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 router = Router(name="teams")
 
 
@@ -218,25 +221,27 @@ async def team_members(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     players = await repo.game_players_list(game["id"]) if game else []
     # form_ok — анкета повна для способу вручення команди (поштою — з телефоном і адресою)
     has_form = {p["user_id"]: bool(p["form_ok"]) for p in players}
+    names = {p["user_id"]: p["full_name"] for p in players if p["full_name"]}
     incomplete = {p["user_id"] for p in players if p["full_name"] and not p["form_ok"]}
     ready, no_form, not_in_game, blocked = [], [], [], []
     for m in members:
-        label = f"@{m['username']}" if m["username"] else f"id {m['user_id']}"
-        if m["user_id"] == team["owner_id"]:
-            label += " 👑"
+        uid = m["user_id"]
+        label = [texts.person_label(uid, m["username"], names.get(uid))]
+        if uid == team["owner_id"]:
+            label.append(" 👑")
         if m["is_blocked"]:
-            blocked.append(label)
-        elif m["user_id"] not in has_form:
-            not_in_game.append(label)
-        elif has_form[m["user_id"]]:
-            ready.append(label)
-        elif m["user_id"] in incomplete:
-            no_form.append(label + " ⚠️ анкета неповна")
+            blocked.append(Text(*label))
+        elif uid not in has_form:
+            not_in_game.append(Text(*label))
+        elif has_form[uid]:
+            ready.append(Text(*label))
+        elif uid in incomplete:
+            no_form.append(Text(*label, " ⚠️ анкета неповна"))
         else:
-            no_form.append(label)
-    await cb.message.answer(texts.members_list(
+            no_form.append(Text(*label))
+    await cb.message.answer(**texts.members_list(
         game["status"] if game else None, ready, no_form, not_in_game, blocked,
-    ))
+    ).as_kwargs(), link_preview_options=NO_PREVIEW)
     await cb.answer()
 
 
@@ -253,13 +258,13 @@ async def team_noform(cb: CallbackQuery, callback_data: kb.TeamCb) -> None:
     if not missing:
         await cb.answer("Всі анкети заповнені 👌", show_alert=True)
         return
-    def label(m) -> str:
-        return f"@{m['username']}" if m["username"] else f"id {m['user_id']}"
+    def label(m):
+        return texts.person_label(m["user_id"], m["username"], m["full_name"])
 
-    await cb.message.answer(texts.noform_list(
+    await cb.message.answer(**texts.noform_list(
         [label(m) for m in missing if not m["has_form"]],
         [label(m) for m in missing if m["has_form"]],
-    ))
+    ).as_kwargs(), link_preview_options=NO_PREVIEW)
     await cb.answer()
 
 

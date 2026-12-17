@@ -3,7 +3,8 @@
 Тон і частина формулювань — з v1, яка відіграла живу гру в грудні 2025.
 """
 
-from aiogram.utils.formatting import Code, Text, TextLink
+from aiogram.types import User
+from aiogram.utils.formatting import Code, Text, TextLink, TextMention
 
 from app.services import validators
 
@@ -510,13 +511,37 @@ def delivery_now_post_notice(team_name: str) -> str:
     )
 
 
+def person_label(user_id: int, username: str | None, full_name: str | None = None) -> Text:
+    """Як показати людину організатору. @нік Telegram і так робить клікабельним;
+    без ніка — завжди посилання на профіль за id (text_mention), підпис — скорочене
+    ПІБ з анкети, якщо вона є, інакше «id123». Ім'я з профілю Telegram — колись потім."""
+    if username:
+        return Text(f"@{username}")
+    name = validators.format_short_name(full_name) if full_name else f"id{user_id}"
+    return Text(TextMention(name, user=User(id=user_id, is_bot=False, first_name=name)))
+
+
+def _bullets(title: str, people: list) -> Text:
+    lines = []
+    for p in people:
+        lines += ["\n• ", p]
+    return Text(f"{title} ({len(people)}):", *lines)
+
+
+def _join_blocks(blocks: list[Text]) -> Text:
+    parts = []
+    for i, b in enumerate(blocks):
+        parts += (["\n\n"] if i else []) + [b]
+    return Text(*parts)
+
+
 def members_list(
     game_status: str | None,
-    ready: list[str],
-    no_form: list[str],
-    not_in_game: list[str],
-    blocked: list[str],
-) -> str:
+    ready: list,
+    no_form: list,
+    not_in_game: list,
+    blocked: list,
+) -> Text:
     """Склад команди: хто справді в грі — окремо від тих, хто лише в команді."""
     if game_status == "registration":
         groups = [
@@ -530,10 +555,7 @@ def members_list(
     else:
         groups = [("👥 У команді", ready + no_form + not_in_game)]
     groups.append(("🚫 Заблоковані", blocked))
-    return "\n\n".join(
-        f"{title} ({len(people)}):\n" + "\n".join(f"• {p}" for p in people)
-        for title, people in groups if people
-    )
+    return _join_blocks([_bullets(title, people) for title, people in groups if people])
 
 
 def pairs_list(lines: list[str], limit: int = 3800) -> list[str]:
@@ -607,17 +629,14 @@ def draw_confirm(
     )
 
 
-def noform_list(without_form: list[str], incomplete: list[str]) -> str:
+def noform_list(without_form: list, incomplete: list) -> Text:
     """«📋 Хто без анкети» для організатора: дві окремі групи."""
-    parts = []
+    blocks = []
     if without_form:
-        parts.append(f"Без анкети ({len(without_form)}):\n{_names(without_form)}")
+        blocks.append(_bullets("Без анкети", without_form))
     if incomplete:
-        parts.append(
-            f"Анкета неповна — бракує телефону чи даних Нової пошти ({len(incomplete)}):\n"
-            f"{_names(incomplete)}"
-        )
-    return "\n\n".join(parts)
+        blocks.append(_bullets("Анкета неповна — бракує телефону чи даних Нової пошти", incomplete))
+    return _join_blocks(blocks)
 
 
 def remind_incomplete_text(team_name: str) -> str:

@@ -113,7 +113,28 @@ def test_wishes_are_last_question_without_nick(tmp_path):
     asyncio.run(run())
 
 
-def test_member_without_nick_is_labelled_by_id(tmp_path):
+def _last_message(d, uid):
+    for name, p in reversed(d.session.calls):
+        if name in ("SendMessage", "EditMessageText") and p.get("chat_id") == uid:
+            return p
+    return {}
+
+
+def _mentions(params) -> dict[str, int]:
+    """{підпис: id} для text_mention у повідомленні (зсуви — UTF-16)."""
+    raw = params["text"].encode("utf-16-le")
+    found = {}
+    for e in params.get("entities") or []:
+        e = e if isinstance(e, dict) else e.model_dump()
+        if e["type"] == "text_mention":
+            label = raw[e["offset"] * 2:(e["offset"] + e["length"]) * 2].decode("utf-16-le")
+            found[label] = e["user"]["id"]
+    return found
+
+
+def test_member_without_nick_is_always_clickable(tmp_path):
+    """Без @ніка — посилання на профіль: «id123», доки немає анкети,
+    і скорочене ПІБ, щойно вона є; клікабельність лишається в обох випадках."""
     async def run():
         d = await _driver(str(tmp_path / "db.sqlite"), no_nick=(CAT,))
         try:
@@ -121,7 +142,17 @@ def test_member_without_nick_is_labelled_by_id(tmp_path):
             await d.send(OWNER, "🎄 Мої команди")
             await d.press(OWNER, "Офіс")
             await d.press(OWNER, "Учасники")
-            assert f"• id {CAT}" in d.last_text(OWNER)
+            msg = _last_message(d, OWNER)
+            assert _mentions(msg) == {f"id{CAT}": CAT}
+            assert msg["link_preview_options"]["is_disabled"] is True
+            await d.press(OWNER, "Хто без анкети")
+            assert _mentions(_last_message(d, OWNER)) == {f"id{CAT}": CAT}
+
+            await _fill_hand(d, CAT, "Кіт Тестовий")
+            await d.press(OWNER, "Учасники")
+            msg = _last_message(d, OWNER)
+            assert _mentions(msg) == {"Кіт Т.": CAT}
+            assert "@user" + str(BOB) in msg["text"]  # з ніком — як було
         finally:
             await core.close()
 

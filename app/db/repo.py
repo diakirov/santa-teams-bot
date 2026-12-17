@@ -401,7 +401,7 @@ async def users_without_form(game_id: int) -> list[Row]:
     """Без анкети або з неповною (бракує телефону/адреси в команді «поштою»).
     has_form: 0 — анкети немає зовсім, 1 — є, але неповна."""
     cur = await db().execute(
-        "SELECT p.user_id, u.username, f.user_id IS NOT NULL AS has_form "
+        "SELECT p.user_id, u.username, f.full_name, f.user_id IS NOT NULL AS has_form "
         "FROM game_players p JOIN users u ON u.id=p.user_id "
         "JOIN games g ON g.id=p.game_id JOIN teams t ON t.id=g.team_id "
         "LEFT JOIN forms f ON f.game_id=p.game_id AND f.user_id=p.user_id "
